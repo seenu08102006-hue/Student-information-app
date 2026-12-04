@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Release builds strip resources that no Java/Kotlin code references.
+     The notification icon is only named from Dart (a string), so the shrinker
+     cannot see it is used and deletes it; notifications then fail with
+     "invalid_icon". This file tells it to keep the icon. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_notification,@drawable/ic_launcher_foreground" />

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Match AppColors.bg and AppColors.accent in lib/theme.dart -->
+    <color name="sp_bg">#0B0D10</color>
+    <color name="sp_accent">#6C8CFF</color>
+</resources>

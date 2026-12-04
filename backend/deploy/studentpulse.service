@@ -1,0 +1,39 @@
+# systemd unit for running StudentPulse 24/7 on a Linux server
+# (Oracle Cloud Always Free, AWS Lightsail, any VPS).
+#
+#   sudo cp studentpulse.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now studentpulse
+#   journalctl -u studentpulse -f        # live logs
+#
+# Restart=always is what makes it survive crashes and reboots.
+
+[Unit]
+Description=StudentPulse API and 24/7 collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=studentpulse
+WorkingDirectory=/opt/studentpulse/backend
+Environment=STUDENTPULSE_DATA_DIR=/opt/studentpulse/data
+# Generate once with:  python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+Environment=STUDENTPULSE_SECRET=CHANGE-ME
+# Leave empty to keep /api/admin/* switched off.
+Environment=STUDENTPULSE_ADMIN_TOKEN=
+# Instant push. Remove this line to run without Firebase.
+Environment=STUDENTPULSE_FCM_CREDENTIALS=/opt/studentpulse/data/firebase-service-account.json
+ExecStart=/opt/studentpulse/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+
+# Hardening: the service can write only its own data directory.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/studentpulse/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,143 @@
+"""Collector framework: polite HTTP, a shared item shape, and a registry."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from urllib.parse import urlparse
+
+import httpx
+
+from ..core.config import HTTP_TIMEOUT, PER_HOST_DELAY, USER_AGENT
+
+log = logging.getLogger("studentpulse.collect")
+
+
+@dataclass
+class RawItem:
+    """One announcement as the source reported it, before classification."""
+
+    title: str
+    url: str
+    summary: str = ""
+    organizer: str = ""
+    location: str = ""
+    prize: str = ""
+    deadline: str | None = None
+    starts_at: str | None = None
+    published_at: str | None = None
+    external_id: str | None = None
+    category_hint: str | None = None
+    extra_text: str = field(default="", repr=False)
+
+    def searchable(self) -> str:
+        return " ".join(
+            [self.title, self.summary, self.extra_text, self.organizer, self.location]
+        )
+
+
+class HostThrottle:
+    """Keeps at least PER_HOST_DELAY seconds between hits on one host.
+
+    Being a good citizen is not optional: a free tier server that hammers a
+    site gets blocked, and the whole feed goes dark.
+    """
+
+    def __init__(self, delay: float = PER_HOST_DELAY) -> None:
+        self._delay = delay
+        self._last: dict[str, float] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    async def wait(self, url: str) -> None:
+        host = urlparse(url).netloc.lower()
+        lock = self._locks.setdefault(host, asyncio.Lock())
+        async with lock:
+            elapsed = time.monotonic() - self._last.get(host, 0.0)
+            if elapsed < self._delay:
+                await asyncio.sleep(self._delay - elapsed)
+            self._last[host] = time.monotonic()
+
+
+_throttle = HostThrottle()
+
+
+def make_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=HTTP_TIMEOUT,
+        follow_redirects=True,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json, application/atom+xml, application/rss+xml, text/xml;q=0.9, */*;q=0.8",
+            "Accept-Language": "en",
+        },
+    )
+
+
+async def polite_get(client: httpx.AsyncClient, url: str, **kwargs) -> httpx.Response:
+    await _throttle.wait(url)
+    response = await client.get(url, **kwargs)
+    response.raise_for_status()
+    return response
+
+
+def iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def epoch_to_iso(seconds: int | float | None) -> str | None:
+    if not seconds:
+        return None
+    try:
+        return iso(datetime.fromtimestamp(float(seconds), tz=timezone.utc))
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def struct_time_to_iso(parsed) -> str | None:
+    """feedparser gives a time.struct_time in UTC."""
+    if not parsed:
+        return None
+    try:
+        return iso(datetime(*parsed[:6], tzinfo=timezone.utc))
+    except (TypeError, ValueError):
+        return None
+
+
+class Collector:
+    """Base class. Subclasses implement fetch() and declare an interval."""
+
+    name: str = "collector"
+    label: str = "Collector"
+    # How often this source is worth checking. Announcement-heavy sources are
+    # polled often; research feeds that update daily are not.
+    interval_seconds: int = 900
+    enabled: bool = True
+    # Set when a source's terms require the operator to opt in explicitly.
+    requires_review: bool = False
+
+    async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
+        raise NotImplementedError
+
+
+REGISTRY: list[Collector] = []
+
+
+def register(collector):
+    """Register a collector.
+
+    Accepts either an instance or a class, so it works as a plain call and as
+    a @register class decorator. A class is instantiated first: registering the
+    class itself would leave fetch() unbound, and the client argument would
+    land in `self`.
+    """
+    if isinstance(collector, type):
+        REGISTRY.append(collector())
+    else:
+        REGISTRY.append(collector)
+    return collector

@@ -1,0 +1,31 @@
+# --- Backend -----------------------------------------------------------
+backend/.venv/
+# The database and its token-signing secret. Never commit.
+backend/data/
+# Your own feed list (copy sources.example.json to start one).
+backend/sources.json
+__pycache__/
+*.pyc
+
+# --- Never commit secrets ----------------------------------------------
+.env
+*.key
+# Firebase: the service account key can send pushes as you; keep it private.
+*service-account*.json
+google-services.json
+
+# --- Flutter -----------------------------------------------------------
+# (mobile_app/.gitignore covers the rest of Flutter's generated files)
+mobile_app/build/
+mobile_app/.dart_tool/
+mobile_app/.flutter-plugins-dependencies
+mobile_app/android/key.properties
+mobile_app/android/local.properties
+mobile_app/android/**/*.jks
+mobile_app/android/**/*.keystore
+
+# --- Built APKs --------------------------------------------------------
+# 50 MB each: published on the GitHub Releases page instead.
+dist/
+*.apk
+*.aab

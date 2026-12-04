@@ -1,0 +1,126 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>StudentPulse flowcharts</title>
+<style>body{font-family:system-ui;background:#fff;margin:24px} .err{color:#c00;font-weight:600} h2{margin-top:40px}</style>
+</head><body><h1>StudentPulse flowcharts</h1><h2>1. 24/7 collection engine (built)</h2><div class="err" id="e0"></div><pre class="mermaid" id="m0">flowchart TD
+    A[&quot;Server starts&quot;] --&gt; B[&quot;Create database tables if missing&quot;]
+    B --&gt; C{&quot;STUDENTPULSE_COLLECTOR set to 0?&quot;}
+    C --&gt;|Yes| C1[&quot;Serve the API only, no collecting&quot;]
+    C --&gt;|No| D[&quot;Load 15 sources:&lt;br/&gt;Devpost, Codeforces, HackerEarth,&lt;br/&gt;8 arXiv fields, RSS feeds from sources.json&quot;]
+    D --&gt; E[&quot;Stagger first runs 1.5 s apart&quot;]
+    E --&gt; F[&quot;Wake up every 60 s&quot;]
+    F --&gt; G{&quot;Any source due?&quot;}
+    G --&gt;|No| F
+    G --&gt;|Yes| H[&quot;Run due sources, at most 4 at once,&lt;br/&gt;at least 2 s between requests to one website&quot;]
+    H --&gt; I{&quot;Fetch succeeded?&quot;}
+
+    I --&gt;|&quot;No: timeout, HTTP error, bad data&quot;| J[&quot;Record failed run, failures + 1&quot;]
+    J --&gt; K[&quot;Next run = interval x 2^failures, max 64x,&lt;br/&gt;plus random jitter&quot;]
+    K --&gt; F
+
+    I --&gt;|Yes| L[&quot;Take next item&quot;]
+    L --&gt; M{&quot;Has a title and a link?&quot;}
+    M --&gt;|No| SKIP[&quot;Skip item&quot;]
+    M --&gt;|Yes| N[&quot;Clean text: strip HTML, lowercase&quot;]
+    N --&gt; O[&quot;Category: the source&#x27;s own label,&lt;br/&gt;else keyword match, else News&quot;]
+    O --&gt; P[&quot;Domains: keyword match, best 4,&lt;br/&gt;none matched = General&quot;]
+    P --&gt; Q[&quot;Fingerprint = cleaned URL + sorted title words&quot;]
+    Q --&gt; R{&quot;Fingerprint already stored?&quot;}
+    R --&gt;|&quot;Yes: duplicate&quot;| SKIP
+    R --&gt;|No| S[&quot;Store event, note its id&quot;]
+    SKIP --&gt; MORE{&quot;More items?&quot;}
+    S --&gt; MORE
+    MORE --&gt;|Yes| L
+    MORE --&gt;|No| T[&quot;Record clean run, reset failures&quot;]
+
+    T --&gt; U{&quot;Any new events?&quot;}
+    U --&gt;|No| Z[&quot;Next run = normal interval + jitter&quot;]
+    U --&gt;|Yes| V{&quot;Has this source had a clean run before?&quot;}
+    V --&gt;|&quot;No: first fill of an empty table&quot;| Z
+    V --&gt;|Yes| W{&quot;Firebase key configured?&quot;}
+    W --&gt;|&quot;No: phones pull instead, see chart 2&quot;| Z
+    W --&gt;|Yes| X[&quot;For each student with a registered phone:&lt;br/&gt;match = shares a domain OR chose this category&quot;]
+    X --&gt; Y{&quot;How many matches?&quot;}
+    Y --&gt;|0| Z
+    Y --&gt;|1| Y1[&quot;New hackathon · Organiser&lt;br/&gt;tapping opens that event&quot;]
+    Y --&gt;|&quot;2 or more&quot;| Y2[&quot;N new opportunities for you&lt;br/&gt;tapping opens the feed&quot;]
+    Y1 --&gt; FCM[&quot;Send through Firebase, high priority&quot;]
+    Y2 --&gt; FCM
+    FCM --&gt; FR{&quot;Firebase response&quot;}
+    FR --&gt;|Delivered| Z
+    FR --&gt;|&quot;Token gone: app uninstalled&quot;| FD[&quot;Delete that phone&#x27;s token&quot;]
+    FR --&gt;|&quot;Server error&quot;| FE[&quot;Log it, keep the token&quot;]
+    FD --&gt; Z
+    FE --&gt; Z
+    Z --&gt; F
+</pre><h2>2. Notifications on the phone (built)</h2><div class="err" id="e1"></div><pre class="mermaid" id="m1">flowchart TD
+    A[&quot;App opens, or student signs in&quot;] --&gt; B{&quot;Notifications switched on in Profile?&quot;}
+    B --&gt;|No| B1[&quot;Nothing scheduled&quot;]
+    B --&gt;|Yes| C[&quot;Ask permission on Android 13+&quot;]
+    C --&gt; D{&quot;Starting point saved?&quot;}
+    D --&gt;|No| E[&quot;Ask server for latest event id&lt;br/&gt;and save it as the starting point&quot;]
+    D --&gt;|Yes| F
+    E --&gt; F{&quot;APK built with Firebase settings,&lt;br/&gt;and registration works?&quot;}
+    F --&gt;|Yes| G[&quot;Send phone token to server,&lt;br/&gt;cancel the background check&quot;]
+    G --&gt; G1[&quot;Server pushes within seconds, chart 1&quot;]
+    F --&gt;|No| H[&quot;Schedule background check:&lt;br/&gt;every 15 min, only with internet&quot;]
+    H --&gt; I[&quot;Android runs the check, even if the app is closed&quot;]
+    I --&gt; J[&quot;Ask server: new matches after my starting point?&quot;]
+    J --&gt; K[&quot;Save the new starting point&quot;]
+    K --&gt; L{&quot;How many new matches?&quot;}
+    L --&gt;|0| H
+    L --&gt;|1| M[&quot;New hackathon · Organiser&quot;]
+    L --&gt;|&quot;2 or more&quot;| N[&quot;N new opportunities for you&quot;]
+    M --&gt; O[&quot;Show notification,&lt;br/&gt;replacing any older one&quot;]
+    N --&gt; O
+    O --&gt; P{&quot;Student taps it?&quot;}
+    P --&gt;|&quot;Single item&quot;| Q[&quot;Open that event&quot;]
+    P --&gt;|Summary| R[&quot;Open the feed&quot;]
+    P --&gt;|Ignored| H
+
+    S[&quot;Sign out or delete account&quot;] --&gt; T[&quot;Cancel background check,&lt;br/&gt;unregister phone, forget starting point&quot;]
+</pre><h2>3. Subscriptions (design, not built)</h2><div class="err" id="e2"></div><pre class="mermaid" id="m2">flowchart TD
+    A[&quot;Student signs up&quot;] --&gt; B[&quot;Free plan by default&quot;]
+    B --&gt; C[&quot;Taps Upgrade, picks Monthly, Quarterly or Yearly&quot;]
+    C --&gt; D[&quot;App asks OUR server to start a subscription&quot;]
+    D --&gt; E[&quot;Server creates it with the payment provider,&lt;br/&gt;gets back a subscription id&quot;]
+    E --&gt; F[&quot;App opens the provider&#x27;s checkout:&lt;br/&gt;UPI AutoPay or card&quot;]
+    F --&gt; G{&quot;Student completes payment?&quot;}
+    G --&gt;|&quot;Cancelled or failed&quot;| H[&quot;Nothing changes, still Free&quot;]
+    H --&gt; C
+    G --&gt;|Yes| I[&quot;App sends payment id + signature to server&quot;]
+    I --&gt; J{&quot;Server: signature valid?&quot;}
+    J --&gt;|No| J1[&quot;Reject and log, still Free&quot;]
+    J --&gt;|Yes| ACT
+
+    WH[&quot;Provider sends a signed webhook:&lt;br/&gt;activated or charged&quot;] --&gt; WV{&quot;Webhook signature valid&lt;br/&gt;and event not seen before?&quot;}
+    WV --&gt;|No| WV1[&quot;Ignore and log&quot;]
+    WV --&gt;|Yes| ACT
+
+    ACT[&quot;Set premium_until = end of the paid period,&lt;br/&gt;save the payment record&quot;] --&gt; P[&quot;Premium features unlocked.&lt;br/&gt;The server checks the plan on every request&quot;]
+
+    P --&gt; Q[&quot;Next billing date: provider charges automatically&quot;]
+    Q --&gt; R{&quot;Charge succeeds?&quot;}
+    R --&gt;|Yes| WH
+    R --&gt;|No| T[&quot;Grace period: keep premium,&lt;br/&gt;provider retries, remind the student&quot;]
+    T --&gt; U{&quot;Paid within the retries?&quot;}
+    U --&gt;|Yes| WH
+    U --&gt;|No| V[&quot;No renewal&quot;]
+
+    P --&gt; W[&quot;Student cancels&quot;] --&gt; V
+    P --&gt; RF[&quot;Refund issued&quot;] --&gt; RF1[&quot;Premium ends now&quot;]
+    V --&gt; X[&quot;Premium continues until premium_until&quot;]
+    X --&gt; Y[&quot;Daily job: premium_until passed, set plan to Free&quot;]
+    RF1 --&gt; B
+    Y --&gt; B
+</pre>
+<script type="module">
+import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+mermaid.initialize({startOnLoad:false, securityLevel:'strict', flowchart:{htmlLabels:true}});
+const results=[];
+for (const el of document.querySelectorAll('pre.mermaid')) {
+  const i=el.id.slice(1);
+  try { await mermaid.parse(el.textContent); results.push('chart '+i+': ok'); }
+  catch(e) { document.getElementById('e'+i).textContent='SYNTAX ERROR: '+e.message; results.push('chart '+i+': ERROR '+e.message); }
+}
+await mermaid.run({querySelector:'pre.mermaid'});
+window.__results=results; document.title='rendered: '+results.join(' | ');
+</script></body></html>

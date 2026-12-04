@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 9+ blocks plain http:// in release builds. While you run the backend
+  on your own PC (http://192.168.x.x:8000) the app has to be allowed to use it,
+  and a LAN address cannot be listed in advance, so cleartext is permitted.
+
+  Before publishing to real students: put the server behind HTTPS (a free
+  Let's Encrypt certificate works) and change cleartextTrafficPermitted to
+  "false". The token then never crosses the network unencrypted.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system"/>
+        </trust-anchors>
+    </base-config>
+</network-security-config>

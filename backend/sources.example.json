@@ -1,0 +1,38 @@
+[
+  {
+    "name": "mit_news_tech",
+    "label": "MIT News",
+    "url": "https://news.mit.edu/rss/feed",
+    "category_hint": "news",
+    "domain_text": "technology research engineering"
+  },
+  {
+    "name": "nasa_breaking",
+    "label": "NASA news",
+    "url": "https://www.nasa.gov/news-release/feed/",
+    "category_hint": "news",
+    "domain_text": "space aerospace satellite research astronomy"
+  },
+  {
+    "name": "sciencedaily_computers",
+    "label": "ScienceDaily - computing",
+    "url": "https://www.sciencedaily.com/rss/computers_math.xml",
+    "category_hint": "news",
+    "domain_text": "computer science mathematics research"
+  },
+  {
+    "name": "github_blog",
+    "label": "GitHub blog",
+    "url": "https://github.blog/feed/",
+    "category_hint": "news",
+    "domain_text": "software open source developer programming"
+  },
+  {
+    "name": "my_college_notices",
+    "label": "My college notice board",
+    "url": "https://REPLACE-WITH-YOUR-COLLEGE-RSS-FEED",
+    "category_hint": null,
+    "domain_text": "",
+    "interval_seconds": 900
+  }
+]
