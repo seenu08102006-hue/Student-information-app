@@ -146,3 +146,12 @@ def test_account_deletion_removes_everything_but_payment_records(client, db):
     db.expire_all()
     assert db.scalar(select(Bookmark)) is None and db.scalar(select(Device)) is None
     assert db.scalar(select(AuditLog).where(AuditLog.action == "account.deleted")) is not None
+
+
+def test_hosting_database_links_use_the_installed_postgres_driver():
+    from app.core.config import normalize_database_url as fix
+
+    assert fix("postgres://u:p@h:5432/d") == "postgresql+psycopg://u:p@h:5432/d"
+    assert fix("postgresql://u:p@h/d?sslmode=require") == "postgresql+psycopg://u:p@h/d?sslmode=require"
+    assert fix("postgresql+psycopg://u:p@h/d") == "postgresql+psycopg://u:p@h/d"
+    assert fix("sqlite:///data/x.sqlite3") == "sqlite:///data/x.sqlite3"

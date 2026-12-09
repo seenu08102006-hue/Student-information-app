@@ -1,0 +1,37 @@
+# Render Blueprint: a free demo of StudentPulse.
+#
+# Render dashboard -> New -> Blueprint -> pick this repository. It reads this
+# file, creates the database and the API, and links them.
+#
+# FREE-TIER LIMITS (Render's own docs, https://render.com/docs/free):
+#   * the API sleeps after 15 minutes without traffic and takes about a
+#     minute to wake, and the collector stops while it sleeps;
+#   * the free database expires 30 days after creation (deleted 14 days later
+#     unless upgraded) and has no backups.
+# Fine for trying the app from a phone. Not for a permanent 24/7 server.
+
+databases:
+  - name: studentpulse-db
+    plan: free
+    databaseName: studentpulse
+    user: studentpulse
+
+services:
+  - type: web
+    name: studentpulse-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      # Render's internal link to the database above. The app rewrites the
+      # scheme for its Postgres driver, so the link is used as given.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: studentpulse-db
+          property: connectionString
+      # Signs login tokens. Generated once by Render; never in git.
+      - key: STUDENTPULSE_SECRET
+        generateValue: true

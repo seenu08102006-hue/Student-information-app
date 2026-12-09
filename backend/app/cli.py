@@ -3,6 +3,7 @@
     python -m app.cli create-owner you@example.com
     python -m app.cli list-owners
     python -m app.cli reset-password you@example.com
+    python -m app.cli import-legacy data/studentpulse.db
 
 The owner role is granted only here, on the server, never over the network, so
 a stolen student login can never become an admin login. Passwords are typed
@@ -13,13 +14,17 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
+import sqlite3
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 
 from .core.audit import audit
 from .core.db import migrate, session_scope
-from .core.models import User
+from .core.models import Bookmark, Event, User
 from .core.security import EMAIL_RE, hash_password, password_problem
 
 
@@ -81,17 +86,92 @@ def reset_password(email: str) -> int:
     return 0
 
 
+def _legacy_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def import_legacy(path: str) -> int:
+    """Carry accounts and bookmarks over from the first (SQLite-only) version.
+
+    Passwords come across as they are: the old and new versions use the same
+    salted PBKDF2 hash, so nobody has to reset anything. Events are not copied;
+    the collector re-gathers them. Safe to run again: accounts that already
+    exist are left alone.
+    """
+    source = Path(path)
+    if not source.is_file():
+        print(f"No such file: {source}")
+        return 1
+    migrate()
+    old = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
+    old.row_factory = sqlite3.Row
+    try:
+        old_users = old.execute("SELECT * FROM users ORDER BY id").fetchall()
+        old_marks = old.execute(
+            "SELECT b.user_id, e.url, e.title FROM bookmarks b JOIN events e ON e.id = b.event_id"
+        ).fetchall()
+        email_of = {r["id"]: r["email"] for r in old_users}
+    except sqlite3.DatabaseError as exc:
+        old.close()
+        print(f"That does not look like a StudentPulse database: {exc}")
+        return 1
+
+    added = skipped = marks = 0
+    with session_scope() as db:
+        for row in old_users:
+            email = row["email"].strip().lower()
+            if db.scalar(select(User).where(User.email == email)):
+                skipped += 1
+                continue
+            db.add(User(
+                email=email,
+                password_hash=row["password_hash"],
+                name=row["name"] or "",
+                institution=row["institution"] or "",
+                graduation_year=row["graduation_year"],
+                domains=json.loads(row["domains"] or "[]"),
+                categories=json.loads(row["categories"] or "[]"),
+                created_at=_legacy_time(row["created_at"]) or datetime.now(timezone.utc),
+                last_seen_at=_legacy_time(row["last_seen_at"]),
+            ))
+            added += 1
+        db.flush()
+
+        # Bookmarks: match the saved item by its link, once the collector has
+        # re-gathered it. Items it has not found again are skipped.
+        for mark in old_marks:
+            user = db.scalar(select(User).where(User.email == email_of[mark["user_id"]].strip().lower()))
+            event = db.scalar(select(Event).where(Event.url == mark["url"]))
+            if user and event and db.get(Bookmark, (user.id, event.id)) is None:
+                db.add(Bookmark(user_id=user.id, event_id=event.id))
+                marks += 1
+        audit(db, "cli.legacy_import", detail={"accounts": added, "skipped": skipped,
+                                               "bookmarks": marks}, commit=False)
+    old.close()
+    print(f"Imported {added} account(s); {skipped} already existed; {marks} bookmark(s) restored.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("create-owner", help="create or promote an owner").add_argument("email")
     sub.add_parser("list-owners", help="show owner accounts")
     sub.add_parser("reset-password", help="set a new password for any account").add_argument("email")
+    sub.add_parser("import-legacy", help="carry accounts over from the first version's database").add_argument("path")
     args = parser.parse_args(argv)
     if args.command == "create-owner":
         return create_owner(args.email)
     if args.command == "list-owners":
         return list_owners()
+    if args.command == "import-legacy":
+        return import_legacy(args.path)
     return reset_password(args.email)
 
 

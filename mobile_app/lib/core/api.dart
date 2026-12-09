@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 
 import 'models.dart';
@@ -248,13 +250,66 @@ class ApiClient {
 
   Future<Map<String, dynamic>> status() => _get('/api/status');
 
-  /// Cheap reachability probe used by the Settings screen.
-  Future<bool> ping() async {
+  /// Cheap reachability probe.
+  Future<bool> ping() async => await diagnose() == null;
+
+  /// Tries the server and explains, in plain words, why it could not be
+  /// reached. Returns null when it answered correctly.
+  ///
+  /// "Cannot reach the server" is useless when the real reason is a blocked
+  /// network, a misspelt address or a wrong clock, so each is named, and the
+  /// address that was tried is always included.
+  Future<String?> diagnose() async {
+    final shown = baseUrl.isEmpty ? '(no address)' : baseUrl;
+    final uri = Uri.tryParse(baseUrl);
+    if (baseUrl.isEmpty ||
+        uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      return 'That is not a web address. It should start with http:// or '
+          'https://, for example https://your-server.example.com. You entered: $shown';
+    }
+
     try {
-      await _get('/healthz');
-      return true;
-    } on ApiException {
-      return false;
+      final response = await _dio.get<dynamic>('/healthz');
+      final status = response.statusCode ?? 0;
+      final data = response.data;
+      if (status == 200 && data is Map && data['ok'] == true) return null;
+      if (data is String && data.trimLeft().startsWith('<')) {
+        return 'Reached $shown, but it answered with a web page, not StudentPulse '
+            '(HTTP $status). A login page, filter or tunnel notice may be in the way.';
+      }
+      return 'Reached $shown, but it did not answer like a StudentPulse server (HTTP $status).';
+    } on DioException catch (e) {
+      final inner = e.error;
+      if (inner is HandshakeException || inner is TlsException ||
+          e.type == DioExceptionType.badCertificate) {
+        return 'The secure connection to ${uri.host} failed. Check that the '
+            "phone's date and time are correct, then try again. ($shown)";
+      }
+      if (inner is SocketException) {
+        final text = inner.message.toLowerCase();
+        if (text.contains('lookup') || text.contains('resolve') ||
+            text.contains('no address')) {
+          return 'Could not find ${uri.host}. The address may be misspelt, or this '
+              "network blocks it. Try mobile data instead of Wi-Fi. ($shown)";
+        }
+        if (text.contains('refused')) {
+          return '${uri.host} was found but refused the connection. The server may '
+              "not be running, or the port is wrong. ($shown)";
+        }
+        return 'No route to ${uri.host}. This network may be blocking it. Try '
+            'mobile data instead of Wi-Fi. ($shown)';
+      }
+      switch (e.type) {
+        case DioExceptionType.connectionTimeout:
+        case DioExceptionType.receiveTimeout:
+        case DioExceptionType.sendTimeout:
+          return 'Timed out waiting for ${uri.host}. The network may be blocking '
+              'it, or the server is down. Try mobile data instead of Wi-Fi. ($shown)';
+        default:
+          return 'Could not connect to ${uri.host}: ${e.message ?? 'unknown problem'}. ($shown)';
+      }
     }
   }
 }

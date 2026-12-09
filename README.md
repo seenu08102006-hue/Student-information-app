@@ -176,6 +176,16 @@ It asks for a password at a hidden prompt. Then open `http://127.0.0.1:8000/admi
 and sign in. There is no way to become an owner from the app or the API: only
 someone with access to the server's command line can.
 
+**Upgrading from the first version?** It kept its data in a different SQLite
+file (`backend/data/studentpulse.db`), which the upgraded server does not read,
+so old accounts would appear not to exist. Carry them over once; passwords work
+unchanged and nobody has to reset anything:
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m app.cli import-legacy data\studentpulse.db
+```
+
 **3. Install the app**
 
 Download `StudentPulse.apk` from this repository's **Releases** page (or build
@@ -237,6 +247,30 @@ One server runs everything: PostgreSQL, the API, and automatic HTTPS.
 
 Only Caddy is open to the internet (ports 80 and 443). The database and the API
 are reachable from inside the stack only.
+
+## Try it on Render (free demo, not 24/7)
+
+`render.yaml` describes the whole demo. In the Render dashboard choose
+**New → Blueprint**, pick this repository, and approve. It creates a free
+PostgreSQL database and the API, links them, and generates the login-signing
+secret. When the deploy is live, put `https://<your-service>.onrender.com` into
+the app's **Server settings**.
+
+Render's free tier ([their docs](https://render.com/docs/free)) has limits that
+matter here:
+
+- The API **sleeps after 15 minutes** without traffic and takes about a minute
+  to wake. The collector runs inside the API, so it stops while asleep.
+- The free database **expires after 30 days** (deleted 14 days later unless
+  upgraded) and has no backups.
+- Render may restart a free service at any time.
+
+Good for trying the app from a phone on any network. For a permanent server use
+the Docker route above, or a paid Render plan.
+
+Not run for real: the Blueprint has never been deployed from this project. The
+start command (`$PORT`) and the `postgres://` link rewrite are covered by a test
+and a local run.
 
 ## Notifications
 

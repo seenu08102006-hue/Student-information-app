@@ -168,3 +168,38 @@ def test_cli_password_reset_signs_everyone_out(client, monkeypatch):
     assert client.get("/api/me", headers=headers).status_code == 401
     assert client.post("/api/auth/login", json={"email": "student@example.com", "password": "a-new-secure-passphrase"}).status_code == 200
     assert cli.main(["reset-password", "ghost@example.com"]) == 1
+
+
+def test_cli_imports_accounts_from_the_first_version(tmp_path, client):
+    """The first version stored data in a SQLite file with a different layout."""
+    import sqlite3
+
+    legacy = tmp_path / "studentpulse.db"
+    con = sqlite3.connect(legacy)
+    con.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, password_hash TEXT, name TEXT,
+            institution TEXT, graduation_year INTEGER, domains TEXT, categories TEXT,
+            created_at TEXT, last_seen_at TEXT);
+        CREATE TABLE events (id INTEGER PRIMARY KEY, url TEXT, title TEXT);
+        CREATE TABLE bookmarks (user_id INTEGER, event_id INTEGER);
+    """)
+    from app.core.security import hash_password
+    con.execute("INSERT INTO users VALUES (1, 'Old.Student@Example.com', ?, 'Old Student', 'College', 2027, "
+                "'[\"ai\"]', '[\"hackathon\"]', '2026-12-04T17:08:48+00:00', NULL)", (hash_password(PASSWORD),))
+    con.execute("INSERT INTO events VALUES (1, 'https://devpost.com/ai-hack', 'Global AI Hackathon')")
+    con.execute("INSERT INTO bookmarks VALUES (1, 1)")
+    con.commit(); con.close()
+    seed_events()  # the collector has "re-gathered" the saved item
+
+    assert cli.main(["import-legacy", str(legacy)]) == 0
+    login = client.post("/api/auth/login", json={"email": "old.student@example.com", "password": PASSWORD})
+    assert login.status_code == 200  # same password, no reset needed
+    assert login.json()["user"]["domains"] == ["ai"]
+    headers = {"Authorization": f"Bearer {login.json()['token']}"}
+    assert client.get("/api/bookmarks", headers=headers).json()["total"] == 1
+
+    assert cli.main(["import-legacy", str(legacy)]) == 0  # running again changes nothing
+    assert client.post("/api/auth/login", json={"email": "old.student@example.com", "password": PASSWORD}).status_code == 200
+    assert cli.main(["import-legacy", str(tmp_path / "missing.db")]) == 1
+    junk = tmp_path / "junk.db"; junk.write_text("not a database")
+    assert cli.main(["import-legacy", str(junk)]) == 1

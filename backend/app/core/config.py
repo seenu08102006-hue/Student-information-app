@@ -17,7 +17,21 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = Path(os.environ.get("STUDENTPULSE_DB", DATA_DIR / "studentpulse.sqlite3"))
 
 # PostgreSQL in production, e.g. postgresql+psycopg://user:pass@db:5432/studentpulse
-DATABASE_URL = os.environ.get("DATABASE_URL") or f"sqlite:///{DB_PATH.as_posix()}"
+def normalize_database_url(url: str) -> str:
+    """Hosting services hand out ``postgres://`` or ``postgresql://`` links.
+
+    SQLAlchemy would read those as the older psycopg2 driver, which is not
+    installed, so point them at the psycopg 3 driver we ship.
+    """
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+DATABASE_URL = normalize_database_url(
+    os.environ.get("DATABASE_URL") or f"sqlite:///{DB_PATH.as_posix()}"
+)
 
 # A stable secret is required so tokens survive a restart. In production set
 # STUDENTPULSE_SECRET. If it is missing we persist a generated one next to the

@@ -34,14 +34,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _testing = true;
       _result = null;
     });
-    final reachable = await ApiClient(baseUrl: _url.text.trim()).ping();
+    final problem = await ApiClient(baseUrl: _url.text.trim()).diagnose();
     if (!mounted) return;
     setState(() {
       _testing = false;
-      _ok = reachable;
-      _result = reachable
-          ? 'Connected. The server answered.'
-          : 'No answer from that address.';
+      _ok = problem == null;
+      _result = problem ?? 'Connected. The server answered.';
     });
   }
 

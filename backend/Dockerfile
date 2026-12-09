@@ -30,4 +30,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
 
 # The app creates or upgrades its tables itself on start (Alembic migrations).
 # --proxy-headers: trust X-Forwarded-* from the reverse proxy in front of it.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+# Hosts such as Render say which port to use in $PORT; locally it stays 8000.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=*"]
