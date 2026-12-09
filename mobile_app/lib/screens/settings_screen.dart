@@ -1,24 +1,24 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/api.dart';
-import '../core/store.dart';
+import '../core/providers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
 /// Where the app points. A packaged APK has no idea what address your server
 /// ended up on, so this is editable rather than compiled in.
-class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.state});
-
-  final AppState state;
+class SettingsScreen extends ConsumerStatefulWidget {
+  const SettingsScreen({super.key});
 
   @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late final TextEditingController _url =
-      TextEditingController(text: widget.state.baseUrl);
+      TextEditingController(text: ref.read(sessionProvider).baseUrl);
   bool _testing = false;
   String? _result;
   bool _ok = false;
@@ -34,8 +34,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _testing = true;
       _result = null;
     });
-    final reachable =
-        await ApiClient(baseUrl: _url.text.trim()).ping();
+    final reachable = await ApiClient(baseUrl: _url.text.trim()).ping();
     if (!mounted) return;
     setState(() {
       _testing = false;
@@ -47,12 +46,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _save() async {
-    await widget.state.setBaseUrl(_url.text);
+    await ref.read(sessionProvider.notifier).setBaseUrl(_url.text);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Server address saved.')),
     );
-    Navigator.of(context).pop();
+    context.pop();
   }
 
   @override

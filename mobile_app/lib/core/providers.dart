@@ -1,0 +1,227 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'api.dart';
+import 'models.dart';
+import 'notifications.dart';
+import 'storage.dart';
+
+/// Where the session is persisted. Overridden in tests.
+final storageProvider = Provider<FlutterSecureStorage>((ref) => appStorage);
+
+/// The notification system. Null in widget tests, where there is no plugin to
+/// call; main() overrides it with the real one.
+final notificationsProvider = Provider<Notifications?>((ref) => null);
+
+/// Everything the app knows about who is signed in and which server it talks to.
+@immutable
+class SessionState {
+  const SessionState({
+    this.ready = false,
+    this.baseUrl = ApiClient.defaultBaseUrl,
+    this.token,
+    this.user,
+    this.pendingOpen,
+  });
+
+  /// False until the stored session has been checked, so the app shows a
+  /// splash instead of flashing the sign-in screen.
+  final bool ready;
+  final String baseUrl;
+  final String? token;
+  final User? user;
+
+  /// A tapped notification waiting to be acted on: `event:42` or `feed`.
+  final String? pendingOpen;
+
+  bool get isSignedIn => token != null && user != null;
+
+  SessionState copyWith({
+    bool? ready,
+    String? baseUrl,
+    String? token,
+    User? user,
+    String? pendingOpen,
+    bool clearSession = false,
+    bool clearPending = false,
+  }) =>
+      SessionState(
+        ready: ready ?? this.ready,
+        baseUrl: baseUrl ?? this.baseUrl,
+        token: clearSession ? null : (token ?? this.token),
+        user: clearSession ? null : (user ?? this.user),
+        pendingOpen: clearPending ? null : (pendingOpen ?? this.pendingOpen),
+      );
+}
+
+/// Session logic. The token lives in platform secure storage, encrypted with a
+/// key held in the Android Keystore, never in plain preferences. The password
+/// is never stored at all: it is sent once and exchanged for a token.
+class SessionNotifier extends Notifier<SessionState> {
+  FlutterSecureStorage get _storage => ref.read(storageProvider);
+  Notifications? get _notifications => ref.read(notificationsProvider);
+
+  @override
+  SessionState build() => const SessionState();
+
+  ApiClient get _api => ApiClient(baseUrl: state.baseUrl, token: state.token);
+  ApiClient get _anonymousApi => ApiClient(baseUrl: state.baseUrl);
+
+  /// Restore a previous session, if the stored token is still valid.
+  Future<void> bootstrap() async {
+    var baseUrl = ApiClient.defaultBaseUrl;
+    String? token;
+    try {
+      baseUrl = await _storage.read(key: StoreKeys.baseUrl) ?? baseUrl;
+      token = await _storage.read(key: StoreKeys.token);
+    } catch (_) {
+      // A corrupted keystore entry must not brick the app: start signed out.
+      token = null;
+    }
+    state = state.copyWith(baseUrl: baseUrl, token: token);
+
+    User? user;
+    if (token != null) {
+      try {
+        user = await _api.me();
+      } on ApiException catch (e) {
+        // Expired or revoked token (or a disabled account): sign in again.
+        if (e.isAuthError || e.statusCode == 403) {
+          await _storage.delete(key: StoreKeys.token);
+          state = state.copyWith(clearSession: true);
+        }
+        // Any other failure (no network): stay signed in; screens will retry.
+      }
+    }
+    state = state.copyWith(ready: true, user: user);
+    if (state.isSignedIn) _startNotifications();
+  }
+
+  Future<void> setBaseUrl(String url) async {
+    final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
+    await _storage.write(key: StoreKeys.baseUrl, value: cleaned);
+    state = state.copyWith(baseUrl: cleaned);
+  }
+
+  Future<void> signIn(String email, String password) async {
+    final result = await _anonymousApi.login(email, password);
+    await _accept(result.token, result.user);
+  }
+
+  Future<void> register({
+    required String email,
+    required String password,
+    required String name,
+    required String institution,
+    int? graduationYear,
+    required List<String> domains,
+    required List<String> categories,
+  }) async {
+    final result = await _anonymousApi.register(
+      email: email,
+      password: password,
+      name: name,
+      institution: institution,
+      graduationYear: graduationYear,
+      domains: domains,
+      categories: categories,
+    );
+    await _accept(result.token, result.user);
+  }
+
+  Future<void> _accept(String token, User user) async {
+    await _storage.write(key: StoreKeys.token, value: token);
+    state = state.copyWith(token: token, user: user, ready: true);
+    _startNotifications();
+  }
+
+  void _startNotifications() {
+    // Never let notification setup (a permission dialog, a slow network)
+    // block or break signing in.
+    _notifications?.start(_api).catchError((Object e) {
+      debugPrint('notifications not started: $e');
+    });
+  }
+
+  Future<void> refreshUser() async {
+    final user = await _api.me();
+    state = state.copyWith(user: user);
+  }
+
+  Future<void> updateInterests({
+    List<String>? domains,
+    List<String>? categories,
+  }) async {
+    final user = await _api.updateProfile(domains: domains, categories: categories);
+    state = state.copyWith(user: user);
+  }
+
+  /// Changes the password; other devices are signed out by the server.
+  Future<void> changePassword(String current, String next) async {
+    final result = await _api.changePassword(current, next);
+    await _accept(result.token, result.user);
+  }
+
+  Future<void> signOut() async {
+    await _clear();
+  }
+
+  /// Sign out on every device, then here.
+  Future<void> signOutEverywhere() async {
+    await _api.logoutEverywhere();
+    await _clear();
+  }
+
+  Future<void> deleteAccount() async {
+    await _api.deleteAccount();
+    await _clear();
+  }
+
+  Future<void> _clear() async {
+    await _storage.delete(key: StoreKeys.token);
+    state = state.copyWith(clearSession: true, clearPending: true);
+    try {
+      await _notifications?.reset();
+    } catch (_) {
+      // Signing out must always succeed, even if the scheduler is unhappy.
+    }
+  }
+
+  /// A notification the student tapped.
+  void openFromNotification(String payload) {
+    state = state.copyWith(pendingOpen: payload);
+  }
+
+  void consumePendingOpen() {
+    if (state.pendingOpen != null) state = state.copyWith(clearPending: true);
+  }
+}
+
+final sessionProvider =
+    NotifierProvider<SessionNotifier, SessionState>(SessionNotifier.new);
+
+/// A client that follows the session: new address or token, new client.
+final apiProvider = Provider<ApiClient>((ref) {
+  final baseUrl = ref.watch(sessionProvider.select((s) => s.baseUrl));
+  final token = ref.watch(sessionProvider.select((s) => s.token));
+  return ApiClient(baseUrl: baseUrl, token: token);
+});
+
+/// The signed-in student. Throws if nobody is signed in, which the router
+/// prevents: signed-out users never reach screens that call this.
+final userProvider = Provider<User>((ref) {
+  final user = ref.watch(sessionProvider.select((s) => s.user));
+  if (user == null) throw StateError('No signed-in user');
+  return user;
+});
+
+/// Bumped each time the Saved tab is opened, so it reloads what was
+/// bookmarked from other tabs in the meantime.
+class RefreshCounter extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final savedRefreshProvider = NotifierProvider<RefreshCounter, int>(RefreshCounter.new);

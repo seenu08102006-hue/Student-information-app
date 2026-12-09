@@ -1,31 +1,23 @@
-"""Taxonomy, health and operator endpoints."""
+"""Public information: taxonomy, plans and a minimal status page.
+
+Anything operational (user counts, collector errors, payment state) is NOT
+here: it lives behind the owner login in api/admin.py.
+"""
 from __future__ import annotations
 
-import hmac
-import os
-
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from ..collectors import REGISTRY
-from ..core.db import get_connection
+from ..core import config
+from ..core.db import get_db
+from ..core.models import Event, Plan
+from ..processing.taxonomy import CATEGORIES, DOMAINS
 from ..services.push import sender as push_sender
 from ..services.scheduler import scheduler
-from ..processing.taxonomy import CATEGORIES, DOMAINS
 
 router = APIRouter(prefix="/api", tags=["meta"])
-
-ADMIN_TOKEN = os.environ.get("STUDENTPULSE_ADMIN_TOKEN", "")
-
-
-def _require_admin(token: str | None) -> None:
-    """Operator endpoints are off unless an admin token is configured."""
-    if not ADMIN_TOKEN:
-        raise HTTPException(
-            status_code=404,
-            detail="Admin endpoints are disabled. Set STUDENTPULSE_ADMIN_TOKEN to enable them.",
-        )
-    if not token or not hmac.compare_digest(token, ADMIN_TOKEN):
-        raise HTTPException(status_code=403, detail="Forbidden.")
 
 
 @router.get("/meta/taxonomy")
@@ -34,36 +26,35 @@ def taxonomy() -> dict:
     return {
         "domains": [{"key": k, "label": v} for k, v in DOMAINS.items()],
         "categories": [{"key": k, "label": v} for k, v in CATEGORIES.items()],
+        "free_domain_limit": config.FREE_DOMAIN_LIMIT,
     }
 
 
-@router.get("/status")
-def status() -> dict:
-    conn = get_connection()
-    totals = conn.execute(
-        "SELECT COUNT(*) AS events, COUNT(DISTINCT source) AS sources FROM events"
-    ).fetchone()
-    users = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
-    by_category = {
-        row["category"]: row["n"]
-        for row in conn.execute(
-            "SELECT category, COUNT(*) AS n FROM events GROUP BY category ORDER BY n DESC"
-        ).fetchall()
-    }
-    recent = conn.execute(
-        """SELECT source, started_at, found, inserted, error
-           FROM collector_runs ORDER BY id DESC LIMIT 12"""
-    ).fetchall()
+@router.get("/meta/plans")
+def plans(db: Session = Depends(get_db)) -> dict:
+    rows = db.scalars(select(Plan).where(Plan.active.is_(True)).order_by(Plan.price_paise)).all()
     return {
-        "ok": True,
-        "events": totals["events"],
-        "sources_with_data": totals["sources"],
-        "registered_sources": len(REGISTRY),
-        "users": users,
-        "events_by_category": by_category,
-        "collector": scheduler.status(),
-        "push": push_sender.status(),
-        "recent_runs": [dict(r) for r in recent],
+        "payments_enabled": config.PAYMENTS_ENABLED,
+        "plans": [
+            {
+                "code": p.code,
+                "name": p.name,
+                "price_rupees": p.price_paise / 100,
+                "period_months": p.period_months,
+            }
+            for p in rows
+        ],
+        # Only features that exist and are enforced by the server are listed.
+        "free_features": [
+            "Hackathon, contest, research and news discovery",
+            f"Up to {config.FREE_DOMAIN_LIMIT} study domains",
+            "Notifications for new matches",
+            "Event calendar, registration links and bookmarks",
+        ],
+        "premium_features": [
+            "Follow unlimited study domains",
+            "Deadline reminders for saved items",
+        ],
     }
 
 
@@ -71,28 +62,22 @@ def status() -> dict:
 def sources() -> dict:
     return {
         "sources": [
-            {
-                "name": c.name,
-                "label": c.label,
-                "interval_seconds": c.interval_seconds,
-                "enabled": c.enabled,
-            }
+            {"name": c.name, "label": c.label, "interval_seconds": c.interval_seconds}
             for c in REGISTRY
+            if c.enabled
         ]
     }
 
 
-@router.post("/admin/collect")
-async def trigger_collect(
-    source: str | None = Query(default=None),
-    x_admin_token: str | None = Header(default=None),
-) -> dict:
-    """Run one source, or every due source, right now."""
-    _require_admin(x_admin_token)
-    if source and not any(c.name == source for c in REGISTRY):
-        raise HTTPException(status_code=404, detail=f"No source named {source!r}.")
-    results = await scheduler.run_once(only=source)
+@router.get("/status")
+def status(db: Session = Depends(get_db)) -> dict:
+    """Safe to show anyone: no user numbers, errors or secrets."""
+    events = db.scalar(select(func.count()).select_from(Event)) or 0
     return {
-        "ran": len(results),
-        "results": {k: {"found": v[0], "inserted": v[1]} for k, v in results.items()},
+        "ok": True,
+        "events": events,
+        "registered_sources": len(REGISTRY),
+        "collector": {"running": scheduler.status()["running"]},
+        "push": {"enabled": push_sender.enabled},
+        "payments": {"enabled": config.PAYMENTS_ENABLED},
     }

@@ -1,18 +1,32 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:http/http.dart' as http;
+import 'package:dio/dio.dart';
 
 import 'models.dart';
 
-/// Talks to the StudentPulse backend.
+/// Talks to the StudentPulse backend with Dio.
 ///
 /// The base URL is not baked in: students run this against their own server,
 /// and the emulator, a phone on the same Wi-Fi, and a deployed box all need
 /// different addresses. Build-time default, overridable in Settings.
+///
+/// Dio asks for gzip and unpacks it, so the server's compression saves
+/// students' mobile data with no extra code here.
 class ApiClient {
-  ApiClient({required this.baseUrl, this.token});
+  ApiClient({required String baseUrl, this.token, Dio? dio})
+      : baseUrl = baseUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+        _dio = dio ??
+            Dio(BaseOptions(
+              baseUrl: baseUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(seconds: 20),
+              sendTimeout: const Duration(seconds: 20),
+              headers: {
+                'Accept': 'application/json',
+                if (token != null && token.isNotEmpty)
+                  'Authorization': 'Bearer $token',
+              },
+              // Handle every status ourselves so server messages reach the UI.
+              validateStatus: (_) => true,
+            ));
 
   static const defaultBaseUrl = String.fromEnvironment(
     'STUDENTPULSE_API',
@@ -22,75 +36,69 @@ class ApiClient {
 
   final String baseUrl;
   final String? token;
+  final Dio _dio;
 
-  static const _timeout = Duration(seconds: 20);
-
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        if (token != null && token!.isNotEmpty)
-          'Authorization': 'Bearer $token',
-      };
-
-  Uri _uri(String path, [Map<String, dynamic>? query]) {
-    final cleaned = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    final params = <String, String>{};
+  Future<dynamic> _send(
+    String method,
+    String path, {
+    Map<String, dynamic>? query,
+    Object? body,
+  }) async {
+    final params = <String, dynamic>{};
     query?.forEach((key, value) {
-      if (value != null && '$value'.isNotEmpty) params[key] = '$value';
+      if (value != null && '$value'.isNotEmpty) params[key] = value;
     });
-    return Uri.parse('$cleaned$path')
-        .replace(queryParameters: params.isEmpty ? null : params);
-  }
 
-  Future<dynamic> _send(Future<http.Response> Function() request) async {
-    http.Response response;
+    Response<dynamic> response;
     try {
-      response = await request().timeout(_timeout);
-    } on TimeoutException {
-      throw ApiException(
-          'The server took too long to answer. Check that it is running.');
-    } on SocketException {
-      throw ApiException(
-          'Cannot reach the server. Check the address in Settings and your network.');
-    } on http.ClientException catch (e) {
-      throw ApiException('Network error: ${e.message}');
+      response = await _dio.request<dynamic>(
+        path,
+        data: body,
+        queryParameters: params.isEmpty ? null : params,
+        options: Options(method: method),
+      );
+    } on DioException catch (e) {
+      throw ApiException(_friendly(e));
     }
 
-    final body = response.body.isEmpty ? null : jsonDecode(response.body);
+    final status = response.statusCode ?? 0;
+    if (status >= 200 && status < 300) return response.data;
 
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      return body;
-    }
-
-    var message = 'Request failed (${response.statusCode}).';
-    if (body is Map && body['detail'] != null) {
-      final detail = body['detail'];
+    var message = 'Request failed ($status).';
+    final data = response.data;
+    if (data is Map && data['detail'] != null) {
+      final detail = data['detail'];
       if (detail is String) {
         message = detail;
       } else if (detail is List && detail.isNotEmpty) {
         // FastAPI validation errors arrive as a list of field problems.
         final first = detail.first;
-        if (first is Map && first['msg'] != null) {
-          message = '${first['msg']}';
-        }
+        if (first is Map && first['msg'] != null) message = '${first['msg']}';
       }
     }
-    throw ApiException(message, statusCode: response.statusCode);
+    throw ApiException(message, statusCode: status);
+  }
+
+  static String _friendly(DioException e) {
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+        return 'The server took too long to answer. Check that it is running.';
+      case DioExceptionType.connectionError:
+        return 'Cannot reach the server. Check the address in Settings and your network.';
+      default:
+        return 'Network error: ${e.message ?? 'unknown problem'}';
+    }
   }
 
   Future<Map<String, dynamic>> _get(String path,
           [Map<String, dynamic>? query]) async =>
-      await _send(() => http.get(_uri(path, query), headers: _headers))
-          as Map<String, dynamic>;
+      Map<String, dynamic>.from(await _send('GET', path, query: query) as Map);
 
-  Future<Map<String, dynamic>> _post(String path,
-      {Object? body, Map<String, dynamic>? query}) async {
-    final result = await _send(() => http.post(
-          _uri(path, query),
-          headers: _headers,
-          body: body == null ? null : jsonEncode(body),
-        ));
-    return (result as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+  Future<Map<String, dynamic>> _post(String path, {Object? body}) async {
+    final result = await _send('POST', path, body: body);
+    return result is Map ? Map<String, dynamic>.from(result) : <String, dynamic>{};
   }
 
   // --- auth ---------------------------------------------------------------
@@ -138,23 +146,33 @@ class ApiClient {
     List<String>? domains,
     List<String>? categories,
   }) async {
-    final payload = <String, dynamic>{};
-    if (name != null) payload['name'] = name;
-    if (institution != null) payload['institution'] = institution;
-    if (graduationYear != null) payload['graduation_year'] = graduationYear;
-    if (domains != null) payload['domains'] = domains;
-    if (categories != null) payload['categories'] = categories;
-
-    final result = await _send(() => http.patch(
-          _uri('/api/me'),
-          headers: _headers,
-          body: jsonEncode(payload),
-        ));
-    return User.fromJson((result as Map).cast<String, dynamic>());
+    final payload = <String, dynamic>{
+      'name': ?name,
+      'institution': ?institution,
+      'graduation_year': ?graduationYear,
+      'domains': ?domains,
+      'categories': ?categories,
+    };
+    final result = await _send('PATCH', '/api/me', body: payload);
+    return User.fromJson(Map<String, dynamic>.from(result as Map));
   }
 
+  /// Changes the password and signs every other device out. Returns the new
+  /// session for this device.
+  Future<({String token, User user})> changePassword(
+      String current, String next) async {
+    final data = await _post('/api/me/password',
+        body: {'current_password': current, 'new_password': next});
+    return (
+      token: data['token'] as String,
+      user: User.fromJson(data['user'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<void> logoutEverywhere() => _post('/api/me/logout-all');
+
   Future<void> deleteAccount() async {
-    await _send(() => http.delete(_uri('/api/me'), headers: _headers));
+    await _send('DELETE', '/api/me');
   }
 
   // --- content ------------------------------------------------------------
@@ -163,11 +181,8 @@ class ApiClient {
       Taxonomy.fromJson(await _get('/api/meta/taxonomy'));
 
   Future<FeedPage> feed({String? category, int page = 1, int pageSize = 20}) async =>
-      FeedPage.fromJson(await _get('/api/feed', {
-        'category': category,
-        'page': page,
-        'page_size': pageSize,
-      }));
+      FeedPage.fromJson(await _get('/api/feed',
+          {'category': category, 'page': page, 'page_size': pageSize}));
 
   Future<FeedPage> explore({
     String? query,
@@ -184,6 +199,11 @@ class ApiClient {
         'page_size': pageSize,
       }));
 
+  /// Closing or starting soon, soonest first. Only real dates.
+  Future<FeedPage> calendar({int days = 60, int page = 1, int pageSize = 50}) async =>
+      FeedPage.fromJson(await _get(
+          '/api/calendar', {'days': days, 'page': page, 'page_size': pageSize}));
+
   Future<FeedPage> bookmarks({int page = 1, int pageSize = 20}) async =>
       FeedPage.fromJson(
           await _get('/api/bookmarks', {'page': page, 'page_size': pageSize}));
@@ -192,8 +212,7 @@ class ApiClient {
       _post('/api/events/$eventId/bookmark');
 
   Future<void> removeBookmark(int eventId) async {
-    await _send(() => http.delete(_uri('/api/events/$eventId/bookmark'),
-        headers: _headers));
+    await _send('DELETE', '/api/events/$eventId/bookmark');
   }
 
   Future<void> markSeen(int eventId) => _post('/api/events/$eventId/seen');
@@ -202,21 +221,30 @@ class ApiClient {
 
   /// New matching items since [afterId]. With no [afterId] the server returns
   /// only a starting cursor, so a fresh install is not flooded.
-  Future<({int cursor, int count, List<Event> items})> newForMe(
-      {int? afterId, int limit = 5}) async {
-    final data =
-        await _get('/api/notifications/new', {'after_id': afterId, 'limit': limit});
-    return (
-      cursor: data['cursor'] as int,
-      count: data['count'] as int,
-      items: (data['items'] as List<dynamic>)
-          .map((e) => Event.fromJson(e as Map<String, dynamic>))
-          .toList(),
-    );
-  }
+  Future<NewItems> newForMe({int? afterId, int limit = 5}) async =>
+      NewItems.fromJson(await _get(
+          '/api/notifications/new', {'after_id': afterId, 'limit': limit}));
 
   Future<void> registerDevice(String token) =>
       _post('/api/me/device', body: {'token': token, 'platform': 'android'});
+
+  // --- plans and billing --------------------------------------------------
+
+  Future<PlanCatalog> plans() async =>
+      PlanCatalog.fromJson(await _get('/api/meta/plans'));
+
+  Future<SubscriptionStatus> billingStatus() async =>
+      SubscriptionStatus.fromJson(await _get('/api/billing/status'));
+
+  /// Starts a subscription and returns the payment provider's hosted checkout
+  /// page. Premium switches on only after the provider confirms the payment
+  /// to the server; nothing the app says can unlock it.
+  Future<String> startCheckout(String planCode) async {
+    final data = await _post('/api/billing/subscribe', body: {'plan': planCode});
+    return (data['checkout_url'] ?? '') as String;
+  }
+
+  Future<void> cancelSubscription() => _post('/api/billing/cancel');
 
   Future<Map<String, dynamic>> status() => _get('/api/status');
 

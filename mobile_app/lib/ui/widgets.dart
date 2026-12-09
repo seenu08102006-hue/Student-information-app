@@ -89,10 +89,10 @@ class EventCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (event.summary.isNotEmpty) ...[
+                if (event.blurb.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text(
-                    event.summary,
+                    event.blurb,
                     style: const TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 13,
@@ -102,13 +102,23 @@ class EventCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
-                if (event.prize.isNotEmpty || event.modeLabel.isNotEmpty ||
-                    event.location.isNotEmpty) ...[
+                if (event.deadlineLabel.isNotEmpty ||
+                    event.prize.isNotEmpty ||
+                    event.modeLabel.isNotEmpty ||
+                    event.location.isNotEmpty ||
+                    !event.verified) ...[
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
                     children: [
+                      if (event.deadlineLabel.isNotEmpty)
+                        _MetaPill(
+                            icon: Icons.timer_outlined,
+                            label: event.deadlineLabel,
+                            color: event.deadlineIsUrgent
+                                ? AppColors.warning
+                                : AppColors.textSecondary),
                       if (event.prize.isNotEmpty)
                         _MetaPill(
                             icon: Icons.emoji_events_outlined,
@@ -124,6 +134,11 @@ class EventCard extends StatelessWidget {
                             icon: Icons.sensors_rounded,
                             label: event.modeLabel,
                             color: AppColors.textSecondary),
+                      if (!event.verified)
+                        const _MetaPill(
+                            icon: Icons.warning_amber_rounded,
+                            label: 'Link not checked',
+                            color: AppColors.warning),
                     ],
                   ),
                 ],

@@ -18,8 +18,15 @@ from pathlib import Path
 
 import httpx
 
+from datetime import datetime, timedelta
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session, selectinload
+
+from ..core.config import DEADLINE_REMINDER_HOURS
+from ..core.db import now_utc, session_scope
+from ..core.models import Bookmark, Device, Event, User
 from ..processing.classifier import is_match, relevance_score
-from ..core.db import get_connection, row_to_dict, rows_to_dicts, transaction
 
 log = logging.getLogger("studentpulse.push")
 
@@ -50,68 +57,131 @@ class PlannedPush:
     match_count: int = 0
 
 
-def plan_notifications(new_event_ids: list[int]) -> list[PlannedPush]:
+def _event_message(event: Event) -> tuple[str, str, dict[str, str]]:
+    kind = _SINGULAR.get(event.category, "update")
+    title = f"New {kind}"
+    if event.organizer:
+        title += f" · {event.organizer[:40]}"
+    return title, event.title[:180], {"event_id": str(event.id)}
+
+
+def plan_notifications(new_event_ids: list[int], db: Session | None = None) -> list[PlannedPush]:
     """One message per student who has a device and at least one match."""
     if not new_event_ids:
         return []
-    conn = get_connection()
-    placeholders = ",".join("?" for _ in new_event_ids)
-    events = rows_to_dicts(
-        conn.execute(
-            f"SELECT * FROM events WHERE active = 1 AND id IN ({placeholders})",
-            new_event_ids,
-        ).fetchall()
-    )
-    if not events:
+
+    def _plan(session: Session) -> list[PlannedPush]:
+        events = session.scalars(
+            select(Event).where(Event.active.is_(True), Event.id.in_(new_event_ids))
+        ).all()
+        if not events:
+            return []
+        users = session.scalars(
+            select(User)
+            .where(User.is_active.is_(True), User.devices.any())
+            .options(selectinload(User.devices))
+        ).all()
+
+        plans: list[PlannedPush] = []
+        for user in users:
+            matches = []
+            for event in events:
+                if is_match(event.domains, event.category, user.domains or [], user.categories or []):
+                    score = relevance_score(
+                        event.domains, event.category, user.domains or [],
+                        user.categories or [], event.sort_time.isoformat(),
+                    )
+                    matches.append((score, event))
+            if not matches:
+                continue
+            matches.sort(key=lambda pair: pair[0], reverse=True)
+            tokens = [d.token for d in user.devices]
+            if len(matches) == 1:
+                title, body, data = _event_message(matches[0][1])
+                plans.append(PlannedPush(user.id, tokens, title, body, data, 1))
+            else:
+                names = "; ".join(e.title[:70] for _, e in matches[:2])
+                more = len(matches) - 2
+                body = names + (f" and {more} more" if more > 0 else "")
+                plans.append(PlannedPush(
+                    user.id, tokens, f"{len(matches)} new opportunities for you",
+                    body[:200], {"open": "feed"}, len(matches),
+                ))
+        return plans
+
+    if db is not None:
+        return _plan(db)
+    with session_scope() as session:
+        return _plan(session)
+
+
+# --- deadline reminders (premium) ----------------------------------------------
+
+def due_reminders(db: Session, user: User, now: datetime | None = None) -> list[Bookmark]:
+    """Saved items whose deadline falls within the reminder window and which
+    have not been reminded about yet. Premium accounts only."""
+    now = now or now_utc()
+    if not user.is_premium(now):
         return []
+    return list(
+        db.scalars(
+            select(Bookmark)
+            .join(Event, Event.id == Bookmark.event_id)
+            .where(
+                Bookmark.user_id == user.id,
+                Bookmark.reminded_at.is_(None),
+                Event.active.is_(True),
+                Event.deadline.is_not(None),
+                Event.deadline > now,
+                Event.deadline <= now + timedelta(hours=DEADLINE_REMINDER_HOURS),
+            )
+            .order_by(Event.deadline)
+        ).all()
+    )
 
-    users = conn.execute(
-        """SELECT u.id, u.domains, u.categories, GROUP_CONCAT(d.token, '\n') AS tokens
-           FROM users u JOIN devices d ON d.user_id = u.id
-           GROUP BY u.id"""
-    ).fetchall()
 
-    plans: list[PlannedPush] = []
-    for raw in users:
-        user = row_to_dict(raw)
-        user_domains = user.get("domains") or []
-        user_categories = user.get("categories") or []
-        matches = []
-        for event in events:
-            domains = event.get("domains") or []
-            if is_match(domains, event["category"], user_domains, user_categories):
-                score = relevance_score(
-                    domains, event["category"], user_domains, user_categories,
-                    event.get("published_at") or event.get("first_seen_at"),
-                )
-                matches.append((score, event))
-        if not matches:
-            continue
-        matches.sort(key=lambda pair: pair[0], reverse=True)
-        top = matches[0][1]
-        tokens = [t for t in (user["tokens"] or "").split("\n") if t]
+def reminder_message(bookmarks: list[Bookmark], now: datetime | None = None) -> tuple[str, str, dict[str, str]]:
+    now = now or now_utc()
+    first = bookmarks[0].event
+    hours = max(1, int((first.deadline - now).total_seconds() // 3600))
+    when = f"{hours} hours" if hours < 48 else f"{hours // 24} days"
+    if len(bookmarks) == 1:
+        return (f"Deadline in {when}", first.title[:180], {"event_id": str(first.id)})
+    return (
+        f"{len(bookmarks)} saved deadlines are close",
+        f"{first.title[:90]} closes in {when}",
+        {"open": "saved"},
+    )
 
-        if len(matches) == 1:
-            kind = _SINGULAR.get(top["category"], "update")
-            title = f"New {kind}"
-            if top.get("organizer"):
-                title += f" · {top['organizer'][:40]}"
-            plans.append(PlannedPush(
-                user_id=user["id"], tokens=tokens, title=title,
-                body=top["title"][:180],
-                data={"event_id": str(top["id"])}, match_count=1,
-            ))
-        else:
-            names = "; ".join(e["title"][:70] for _, e in matches[:2])
-            more = len(matches) - 2
-            body = names + (f" and {more} more" if more > 0 else "")
-            plans.append(PlannedPush(
-                user_id=user["id"], tokens=tokens,
-                title=f"{len(matches)} new opportunities for you",
-                body=body[:200],
-                data={"open": "feed"}, match_count=len(matches),
-            ))
-    return plans
+
+def send_deadline_reminders() -> int:
+    """Push reminders to premium students with phones. Returns how many
+    students were reminded. Without Firebase, phones collect the same
+    reminders through /api/notifications/new instead."""
+    if not sender.enabled:
+        return 0
+    reminded = 0
+    now = now_utc()
+    with session_scope() as db:
+        users = db.scalars(
+            select(User)
+            .where(User.is_active.is_(True), User.premium_until > now, User.devices.any())
+            .options(selectinload(User.devices))
+        ).all()
+        for user in users:
+            due = due_reminders(db, user, now)
+            if not due:
+                continue
+            title, body, data = reminder_message(due, now)
+            delivered = False
+            for device in user.devices:
+                if sender.send(device.token, title, body, data) == "sent":
+                    delivered = True
+            if delivered:
+                for bookmark in due:
+                    bookmark.reminded_at = now
+                reminded += 1
+    return reminded
 
 
 class PushSender:
@@ -229,8 +299,8 @@ def notify_new_events(new_event_ids: list[int]) -> dict[str, int]:
 
     if dead:
         # Uninstalled apps: stop paying to message them.
-        with transaction() as conn:
-            conn.executemany("DELETE FROM devices WHERE token = ?", [(t,) for t in dead])
+        with session_scope() as db:
+            db.execute(delete(Device).where(Device.token.in_(dead)))
     if stats["users"]:
         log.info("push: %s", stats)
     return stats

@@ -1,198 +1,150 @@
-"""Push notification logic, tested without a Firebase project.
-
-Uses a throwaway database, a freshly generated fake service account key, and
-an intercepted network call, so nothing leaves this machine.
-
-    cd backend
-    .venv/Scripts/python.exe tests/test_push.py
-"""
+"""Push planning and sending, without a Firebase project or any network."""
 from __future__ import annotations
 
 import json
-import os
-import sys
-import tempfile
-from pathlib import Path
+from datetime import timedelta
 
-# Isolate before the app modules read their configuration.
-_TMP = Path(tempfile.mkdtemp(prefix="studentpulse-push-test-"))
-os.environ["STUDENTPULSE_DATA_DIR"] = str(_TMP)
-os.environ["STUDENTPULSE_DB"] = str(_TMP / "test.db")
-os.environ["STUDENTPULSE_COLLECTOR"] = "0"
-os.environ.pop("STUDENTPULSE_FCM_CREDENTIALS", None)
+import pytest
+from sqlalchemy import select
 
-# Make "app" importable however this file is launched.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app.collectors.base import RawItem
+from app.core.db import now_utc
+from app.core.models import Bookmark, Device, Event, User
+from app.core.security import hash_password
+from app.services import push
 
-from app.collectors.base import RawItem  # noqa: E402
-from app.core.db import get_connection, init_db, now_iso, transaction  # noqa: E402
-from app.core.security import hash_password  # noqa: E402
-from app.processing.ingest import has_succeeded_before, ingest_items, record_run  # noqa: E402
-from app.services import push  # noqa: E402
-
-passed = failed = 0
+from .conftest import seed_events
 
 
-def check(label: str, condition: bool, detail: str = "") -> None:
-    global passed, failed
-    if condition:
-        passed += 1
-        print(f"  PASS  {label}" + (f"  ({detail})" if detail else ""))
-    else:
-        failed += 1
-        print(f"  FAIL  {label}  {detail}")
+def student(db, email, domains, categories, tokens, premium=False):
+    user = User(email=email, password_hash=hash_password("x" * 12), name=email.split("@")[0],
+                domains=list(domains), categories=list(categories),
+                premium_until=now_utc() + timedelta(days=30) if premium else None)
+    user.devices = [Device(token=t) for t in tokens]
+    db.add(user); db.commit()
+    return user
 
 
-def make_user(email: str, domains: list[str], categories: list[str], tokens: list[str]) -> int:
-    with transaction() as conn:
-        cur = conn.execute(
-            """INSERT INTO users (email, password_hash, name, domains, categories, created_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (email, hash_password("irrelevant-pass"), email.split("@")[0],
-             json.dumps(domains), json.dumps(categories), now_iso()),
-        )
-        uid = cur.lastrowid
-        for token in tokens:
-            conn.execute(
-                "INSERT INTO devices (user_id, token, platform, created_at) VALUES (?, ?, 'android', ?)",
-                (uid, token, now_iso()),
-            )
-    return uid
-
-
-def fake_service_account() -> Path:
+def fake_service_account(tmp_path):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    pem = key.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    ).decode()
-    path = _TMP / "service-account.json"
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption()).decode()
+    path = tmp_path / "service-account.json"
     path.write_text(json.dumps({
-        "type": "service_account",
-        "project_id": "studentpulse-test",
-        "private_key_id": "test",
-        "private_key": pem,
-        "client_email": "push@studentpulse-test.iam.gserviceaccount.com",
-        "client_id": "1",
-        "token_uri": "https://oauth2.googleapis.com/token",
-    }), encoding="utf-8")
-    return path
+        "type": "service_account", "project_id": "studentpulse-test", "private_key_id": "t",
+        "private_key": pem, "client_email": "push@studentpulse-test.iam.gserviceaccount.com",
+        "client_id": "1", "token_uri": "https://oauth2.googleapis.com/token"}), encoding="utf-8")
+    return str(path)
 
 
-def main() -> int:
-    init_db()
+class Resp:
+    def __init__(self, status, text=""):
+        self.status_code, self.text = status, text
 
-    print("\n[1] dormant without Firebase")
-    check("sender is off with no credentials", push.sender.enabled is False)
-    check("notify is a no-op when off", push.notify_new_events([1, 2, 3])["sent"] == 0)
-    bad = push.PushSender(str(_TMP / "missing.json"))
-    check("missing key file is reported, not raised",
-          not bad.enabled and "not found" in (bad.status()["problem"] or ""))
 
-    print("\n[2] first run of a source never notifies")
-    check("brand-new source is not warmed up", has_succeeded_before("devpost") is False)
-    record_run("devpost", now_iso(), 1, 1)
-    check("after one clean run it is", has_succeeded_before("devpost") is True)
-    record_run("flaky", now_iso(), 0, 0, "TimeoutError")
-    check("a failed run does not count", has_succeeded_before("flaky") is False)
+def test_push_is_dormant_without_a_key():
+    assert push.sender.enabled is False
+    assert push.notify_new_events([1, 2, 3])["sent"] == 0
+    assert push.send_deadline_reminders() == 0
+    missing = push.PushSender("does-not-exist.json")
+    assert not missing.enabled and "not found" in (missing.status()["problem"] or "")
 
-    print("\n[3] ingest returns the ids it inserted")
-    items = [
-        RawItem(title="Global AI Hackathon", url="https://example.com/ai-hack",
-                summary="Build machine learning apps", organizer="AI Club",
-                category_hint="hackathon"),
-        RawItem(title="Rural Health Scholarship", url="https://example.com/health",
-                summary="Scholarship for medical and nursing students",
-                category_hint="scholarship"),
-        RawItem(title="Codeforces Round 999", url="https://example.com/cf999",
-                summary="Competitive programming", category_hint="contest"),
-    ]
-    found, new_ids = ingest_items("devpost", items)
-    check("three new rows", found == 3 and len(new_ids) == 3, str(new_ids))
-    _, again = ingest_items("devpost", items)
-    check("re-ingesting the same items inserts nothing", again == [])
 
-    print("\n[4] who gets what")
-    ai = make_user("ai@example.com", ["ai"], [], ["tok-ai-1", "tok-ai-2"])
-    med = make_user("med@example.com", ["medical"], [], ["tok-med"])
-    coder = make_user("coder@example.com", ["cse"], ["contest", "hackathon"], ["tok-coder"])
-    make_user("law@example.com", ["law"], [], ["tok-law"])
-    make_user("nodevice@example.com", ["ai"], [], [])
+def test_who_gets_what(db):
+    ids = seed_events([
+        RawItem(title="Global AI Hackathon", url="https://devpost.com/a", summary="machine learning",
+                organizer="AI Club", category_hint="hackathon"),
+        RawItem(title="Rural Health Scholarship", url="https://devpost.com/b",
+                summary="medical and nursing students", category_hint="scholarship"),
+        RawItem(title="Codeforces Round 999", url="https://devpost.com/c",
+                summary="Competitive programming algorithms", category_hint="contest"),
+    ])
+    ai = student(db, "ai@example.com", ["ai"], [], ["t-ai-1", "t-ai-2"])
+    med = student(db, "med@example.com", ["medical"], [], ["t-med"])
+    coder = student(db, "coder@example.com", ["cse"], ["contest", "hackathon"], ["t-coder"])
+    student(db, "law@example.com", ["law"], [], ["t-law"])
+    student(db, "nophone@example.com", ["ai"], [], [])
 
-    plans = {p.user_id: p for p in push.plan_notifications(new_ids)}
-    check("AI student gets one message", ai in plans and plans[ai].match_count == 1)
-    check("...about the AI hackathon", plans[ai].body == "Global AI Hackathon")
-    check("...with a specific title", plans[ai].title.startswith("New hackathon"),
-          plans[ai].title)
-    check("...sent to both their phones", sorted(plans[ai].tokens) == ["tok-ai-1", "tok-ai-2"])
-    check("...and opens that event", plans[ai].data.get("event_id") == str(new_ids[0]))
-    check("medical student gets the scholarship",
-          med in plans and "Scholarship" in plans[med].body)
-    check("coder gets ONE summary for two matches, not two pings",
-          coder in plans and plans[coder].match_count == 2
-          and plans[coder].title == "2 new opportunities for you", plans[coder].title)
-    check("summary opens the feed", plans[coder].data == {"open": "feed"})
-    check("law student with no match gets nothing",
-          all(p.tokens != ["tok-law"] for p in plans.values()))
-    check("student without a device is skipped", len(plans) == 3, f"{len(plans)} planned")
+    plans = {p.user_id: p for p in push.plan_notifications(ids)}
+    assert plans[ai.id].title == "New hackathon · AI Club" and plans[ai.id].body == "Global AI Hackathon"
+    assert sorted(plans[ai.id].tokens) == ["t-ai-1", "t-ai-2"] and plans[ai.id].data == {"event_id": str(ids[0])}
+    assert "Scholarship" in plans[med.id].body
+    assert plans[coder.id].title == "2 new opportunities for you" and plans[coder.id].data == {"open": "feed"}
+    assert len(plans) == 3  # no match for law, nothing to send to nophone
 
-    print("\n[5] sending (network intercepted)")
-    key = fake_service_account()
-    sender = push.PushSender(str(key))
-    check("sender turns on with a valid key file", sender.enabled,
-          str(sender.status().get("problem")))
-    sender._token = lambda: "fake-access-token"  # skip the real OAuth exchange
 
-    sent_bodies: list[dict] = []
+def test_disabled_accounts_and_hidden_events_get_nothing(db):
+    ids = seed_events()
+    blocked = student(db, "blocked@example.com", ["ai"], ["hackathon"], ["t-blocked"])
+    blocked.is_active = False; db.commit()
+    assert push.plan_notifications(ids) == []
+    blocked.is_active = True
+    for event in db.scalars(select(Event)): event.active = False
+    db.commit()
+    assert push.plan_notifications(ids) == []
 
-    class FakeResponse:
-        def __init__(self, status: int, text: str = "") -> None:
-            self.status_code = status
-            self.text = text
 
-    def fake_post(url, json=None, headers=None, timeout=None):  # noqa: A002
-        sent_bodies.append({"url": url, "json": json, "headers": headers})
+@pytest.fixture
+def live_sender(tmp_path, monkeypatch):
+    sender = push.PushSender(fake_service_account(tmp_path))
+    assert sender.enabled, sender.status()
+    sender._token = lambda: "fake-access-token"
+    monkeypatch.setattr(push, "sender", sender)
+    return sender
+
+
+def test_sending_handles_every_outcome(db, live_sender, monkeypatch):
+    ids = seed_events()
+    student(db, "ai@example.com", ["ai"], [], ["t-ok", "t-gone"])
+    student(db, "cs@example.com", ["cse"], ["contest"], ["t-error"])
+    sent = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        sent.append((url, json, headers))
         token = json["message"]["token"]
-        if token == "tok-ai-2":
-            return FakeResponse(404, '{"error": {"status": "NOT_FOUND", "details": '
-                                     '[{"errorCode": "UNREGISTERED"}]}}')
-        if token == "tok-med":
-            return FakeResponse(500, "backend error")
-        return FakeResponse(200, "{}")
+        if token == "t-gone":
+            return Resp(404, '{"error": {"details": [{"errorCode": "UNREGISTERED"}]}}')
+        if token == "t-error":
+            return Resp(500, "backend error")
+        return Resp(200, "{}")
 
-    original_post = push.httpx.post
-    original_sender = push.sender
-    push.httpx.post = fake_post
-    push.sender = sender
-    try:
-        stats = push.notify_new_events(new_ids)
-    finally:
-        push.httpx.post = original_post
-        push.sender = original_sender
-
-    check("three students notified", stats["users"] == 3, str(stats))
-    check("two delivered, one token gone, one server error",
-          stats["sent"] == 2 and stats["gone"] == 1 and stats["failed"] == 1, str(stats))
-    first = sent_bodies[0]
-    check("uses the FCM v1 endpoint for the project",
-          first["url"] == "https://fcm.googleapis.com/v1/projects/studentpulse-test/messages:send")
-    check("authenticates with a bearer token",
-          first["headers"]["Authorization"] == "Bearer fake-access-token")
-    check("high priority on the app's channel",
-          first["json"]["message"]["android"] == {
-              "priority": "high", "notification": {"channel_id": "opportunities"}})
-    remaining = [r["token"] for r in get_connection().execute("SELECT token FROM devices")]
-    check("uninstalled phone's token is deleted", "tok-ai-2" not in remaining)
-    check("other tokens are kept, even after a server error",
-          {"tok-ai-1", "tok-med", "tok-coder", "tok-law"} <= set(remaining))
-
-    print(f"\n{'=' * 52}\n  {passed} passed, {failed} failed\n{'=' * 52}")
-    return 1 if failed else 0
+    monkeypatch.setattr(push.httpx, "post", fake_post)
+    stats = push.notify_new_events(ids)
+    assert stats["sent"] == 1 and stats["gone"] == 1 and stats["failed"] == 1
+    url, body, headers = sent[0]
+    assert url == "https://fcm.googleapis.com/v1/projects/studentpulse-test/messages:send"
+    assert headers["Authorization"] == "Bearer fake-access-token"
+    assert body["message"]["android"] == {"priority": "high", "notification": {"channel_id": "opportunities"}}
+    db.expire_all()
+    left = {d.token for d in db.scalars(select(Device))}
+    assert "t-gone" not in left and {"t-ok", "t-error"} <= left  # only dead tokens are removed
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def test_deadline_reminders_go_to_premium_students_once(db, live_sender, monkeypatch):
+    ids = seed_events()
+    event = db.get(Event, ids[0]); event.deadline = now_utc() + timedelta(hours=30); db.commit()
+    premium = student(db, "pro@example.com", ["ai"], [], ["t-pro"], premium=True)
+    free = student(db, "free@example.com", ["ai"], [], ["t-free"])
+    for user in (premium, free):
+        db.add(Bookmark(user_id=user.id, event_id=event.id))
+    db.commit()
+    messages = []
+    monkeypatch.setattr(push.httpx, "post",
+                        lambda url, json=None, headers=None, timeout=None: (messages.append(json["message"]), Resp(200, "{}"))[1])
+    assert push.send_deadline_reminders() == 1
+    assert [m["token"] for m in messages] == ["t-pro"] and messages[0]["notification"]["title"].startswith("Deadline in")
+    assert push.send_deadline_reminders() == 0  # already reminded
+
+
+def test_a_reminder_that_could_not_be_delivered_is_retried(db, live_sender, monkeypatch):
+    ids = seed_events()
+    event = db.get(Event, ids[0]); event.deadline = now_utc() + timedelta(hours=10); db.commit()
+    user = student(db, "pro@example.com", ["ai"], [], ["t-pro"], premium=True)
+    db.add(Bookmark(user_id=user.id, event_id=event.id)); db.commit()
+    monkeypatch.setattr(push.httpx, "post", lambda *a, **k: Resp(500, "down"))
+    assert push.send_deadline_reminders() == 0
+    monkeypatch.setattr(push.httpx, "post", lambda *a, **k: Resp(200, "{}"))
+    assert push.send_deadline_reminders() == 1

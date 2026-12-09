@@ -14,7 +14,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = Path(os.environ.get("STUDENTPULSE_DATA_DIR", BASE_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-DB_PATH = Path(os.environ.get("STUDENTPULSE_DB", DATA_DIR / "studentpulse.db"))
+DB_PATH = Path(os.environ.get("STUDENTPULSE_DB", DATA_DIR / "studentpulse.sqlite3"))
+
+# PostgreSQL in production, e.g. postgresql+psycopg://user:pass@db:5432/studentpulse
+DATABASE_URL = os.environ.get("DATABASE_URL") or f"sqlite:///{DB_PATH.as_posix()}"
 
 # A stable secret is required so tokens survive a restart. In production set
 # STUDENTPULSE_SECRET. If it is missing we persist a generated one next to the
@@ -56,4 +59,22 @@ COLLECTOR_ENABLED = os.environ.get("STUDENTPULSE_COLLECTOR", "1") != "0"
 # Events older than this are pruned from the feed query (kept in the DB).
 FEED_MAX_AGE_DAYS = int(os.environ.get("STUDENTPULSE_FEED_MAX_AGE_DAYS", 120))
 
-CORS_ORIGINS = [o for o in os.environ.get("STUDENTPULSE_CORS", "*").split(",") if o]
+# Browser origins allowed to call the API. The Android app is not a browser and
+# the admin portal is served from the API's own origin, so none are needed by
+# default. Add one only for a separate web front end.
+CORS_ORIGINS = [o for o in os.environ.get("STUDENTPULSE_CORS", "").split(",") if o]
+
+# Plans and limits --------------------------------------------------------------
+# Free accounts follow this many study domains; premium has no limit.
+FREE_DOMAIN_LIMIT = int(os.environ.get("STUDENTPULSE_FREE_DOMAIN_LIMIT", 3))
+# Premium: remind about saved items this many hours before their deadline.
+DEADLINE_REMINDER_HOURS = int(os.environ.get("STUDENTPULSE_REMINDER_HOURS", 48))
+# Keep premium this long after a failed renewal while the provider retries.
+PAYMENT_GRACE_DAYS = int(os.environ.get("STUDENTPULSE_GRACE_DAYS", 3))
+
+# Payments (Razorpay). Empty means payments are switched off: the purchase
+# endpoints answer "not configured" instead of pretending to work.
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+PAYMENTS_ENABLED = bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET)

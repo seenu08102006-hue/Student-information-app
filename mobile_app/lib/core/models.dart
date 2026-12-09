@@ -29,6 +29,10 @@ class Event {
     required this.mode,
     required this.prize,
     required this.firstSeenAt,
+    this.shortSummary = '',
+    this.eligibility = '',
+    this.verified = false,
+    this.verificationNote = '',
     this.deadline,
     this.startsAt,
     this.publishedAt,
@@ -51,6 +55,15 @@ class Event {
   final String mode;
   final String prize;
   final String firstSeenAt;
+  final String shortSummary;
+
+  /// Who may take part, quoted from the source. Empty when it doesn't say.
+  final String eligibility;
+
+  /// The link is on the website of the source that reported it. This checks
+  /// where the announcement came from, not whether it is accurate.
+  final bool verified;
+  final String verificationNote;
   final String? deadline;
   final String? startsAt;
   final String? publishedAt;
@@ -74,6 +87,10 @@ class Event {
         mode: (json['mode'] ?? '') as String,
         prize: (json['prize'] ?? '') as String,
         firstSeenAt: (json['first_seen_at'] ?? '') as String,
+        shortSummary: (json['short_summary'] ?? '') as String,
+        eligibility: (json['eligibility'] ?? '') as String,
+        verified: (json['verified'] ?? false) as bool,
+        verificationNote: (json['verification_note'] ?? '') as String,
         deadline: json['deadline'] as String?,
         startsAt: json['starts_at'] as String?,
         publishedAt: json['published_at'] as String?,
@@ -97,12 +114,42 @@ class Event {
         mode: mode,
         prize: prize,
         firstSeenAt: firstSeenAt,
+        shortSummary: shortSummary,
+        eligibility: eligibility,
+        verified: verified,
+        verificationNote: verificationNote,
         deadline: deadline,
         startsAt: startsAt,
         publishedAt: publishedAt,
         bookmarked: bookmarked ?? this.bookmarked,
         score: score,
       );
+
+  DateTime? get deadlineTime =>
+      deadline == null ? null : DateTime.tryParse(deadline!)?.toLocal();
+
+  /// "Closes in 3 days", "Closes in 5 hours", "Closed", or '' with no deadline.
+  String get deadlineLabel {
+    final due = deadlineTime;
+    if (due == null) return '';
+    final diff = due.difference(DateTime.now());
+    if (diff.isNegative) return 'Closed';
+    if (diff.inHours < 1) return 'Closes within the hour';
+    if (diff.inHours < 48) return 'Closes in ${diff.inHours} hours';
+    return 'Closes in ${diff.inDays} days';
+  }
+
+  /// Within 48 hours: worth showing in a warning colour.
+  bool get deadlineIsUrgent {
+    final due = deadlineTime;
+    if (due == null) return false;
+    final diff = due.difference(DateTime.now());
+    return !diff.isNegative && diff.inHours < 48;
+  }
+
+  /// What a card should show as its blurb: the short summary when there is
+  /// one, otherwise the full text.
+  String get blurb => shortSummary.isNotEmpty ? shortSummary : summary;
 
   /// When the item entered the system, for the "2 minutes ago" line.
   DateTime? get timestamp {
@@ -181,6 +228,10 @@ class User {
     required this.categories,
     required this.createdAt,
     this.graduationYear,
+    this.role = 'student',
+    this.isPremium = false,
+    this.premiumUntil,
+    this.domainLimit,
   });
 
   final int id;
@@ -191,6 +242,12 @@ class User {
   final List<String> categories;
   final String createdAt;
   final int? graduationYear;
+  final String role;
+  final bool isPremium;
+  final String? premiumUntil;
+
+  /// How many study domains this account may follow. Null means unlimited.
+  final int? domainLimit;
 
   factory User.fromJson(Map<String, dynamic> json) => User(
         id: json['id'] as int,
@@ -201,6 +258,10 @@ class User {
         categories: List<String>.from(json['categories'] ?? const []),
         createdAt: (json['created_at'] ?? '') as String,
         graduationYear: json['graduation_year'] as int?,
+        role: (json['role'] ?? 'student') as String,
+        isPremium: (json['is_premium'] ?? false) as bool,
+        premiumUntil: json['premium_until'] as String?,
+        domainLimit: json['domain_limit'] as int?,
       );
 
   String get displayName => name.trim().isEmpty ? email.split('@').first : name;
@@ -225,12 +286,18 @@ class TaxonomyEntry {
 }
 
 class Taxonomy {
-  Taxonomy({required this.domains, required this.categories});
+  Taxonomy({
+    required this.domains,
+    required this.categories,
+    this.freeDomainLimit = 3,
+  });
 
   final List<TaxonomyEntry> domains;
   final List<TaxonomyEntry> categories;
+  final int freeDomainLimit;
 
   factory Taxonomy.fromJson(Map<String, dynamic> json) => Taxonomy(
+        freeDomainLimit: (json['free_domain_limit'] ?? 3) as int,
         domains: (json['domains'] as List<dynamic>)
             .map((e) => TaxonomyEntry.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -238,4 +305,137 @@ class Taxonomy {
             .map((e) => TaxonomyEntry.fromJson(e as Map<String, dynamic>))
             .toList(),
       );
+}
+
+
+/// A reminder the server attaches to a notification check (premium).
+class Reminder {
+  Reminder({required this.title, required this.body, required this.payload});
+
+  final String title;
+  final String body;
+
+  /// `event:<id>` or `saved`, the same form notifications open with.
+  final String payload;
+
+  factory Reminder.fromJson(Map<String, dynamic> json) => Reminder(
+        title: (json['title'] ?? '') as String,
+        body: (json['body'] ?? '') as String,
+        payload: (json['payload'] ?? 'saved') as String,
+      );
+}
+
+class NewItems {
+  NewItems({
+    required this.cursor,
+    required this.count,
+    required this.items,
+    this.reminder,
+  });
+
+  final int cursor;
+  final int count;
+  final List<Event> items;
+  final Reminder? reminder;
+
+  factory NewItems.fromJson(Map<String, dynamic> json) => NewItems(
+        cursor: json['cursor'] as int,
+        count: json['count'] as int,
+        items: (json['items'] as List<dynamic>)
+            .map((e) => Event.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        reminder: json['reminder'] == null
+            ? null
+            : Reminder.fromJson(json['reminder'] as Map<String, dynamic>),
+      );
+}
+
+class Plan {
+  Plan({
+    required this.code,
+    required this.name,
+    required this.priceRupees,
+    required this.periodMonths,
+  });
+
+  final String code;
+  final String name;
+  final double priceRupees;
+  final int periodMonths;
+
+  factory Plan.fromJson(Map<String, dynamic> json) => Plan(
+        code: json['code'] as String,
+        name: json['name'] as String,
+        priceRupees: (json['price_rupees'] as num).toDouble(),
+        periodMonths: json['period_months'] as int,
+      );
+
+  /// "₹49" or "₹49.50".
+  String get priceLabel => priceRupees == priceRupees.roundToDouble()
+      ? '₹${priceRupees.round()}'
+      : '₹${priceRupees.toStringAsFixed(2)}';
+
+  String get periodLabel => periodMonths == 1
+      ? 'per month'
+      : periodMonths == 12
+          ? 'per year'
+          : 'every $periodMonths months';
+}
+
+class PlanCatalog {
+  PlanCatalog({
+    required this.paymentsEnabled,
+    required this.plans,
+    required this.freeFeatures,
+    required this.premiumFeatures,
+  });
+
+  final bool paymentsEnabled;
+  final List<Plan> plans;
+  final List<String> freeFeatures;
+  final List<String> premiumFeatures;
+
+  factory PlanCatalog.fromJson(Map<String, dynamic> json) => PlanCatalog(
+        paymentsEnabled: (json['payments_enabled'] ?? false) as bool,
+        plans: (json['plans'] as List<dynamic>)
+            .map((e) => Plan.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        freeFeatures: List<String>.from(json['free_features'] ?? const []),
+        premiumFeatures: List<String>.from(json['premium_features'] ?? const []),
+      );
+}
+
+class SubscriptionStatus {
+  SubscriptionStatus({
+    required this.paymentsEnabled,
+    required this.isPremium,
+    this.premiumUntil,
+    this.plan,
+    this.status,
+    this.renewsOrEnds,
+    this.willCancel = false,
+  });
+
+  final bool paymentsEnabled;
+  final bool isPremium;
+  final String? premiumUntil;
+  final String? plan;
+  final String? status;
+  final String? renewsOrEnds;
+  final bool willCancel;
+
+  bool get hasRunningSubscription => status != null;
+
+  factory SubscriptionStatus.fromJson(Map<String, dynamic> json) {
+    final sub = json['subscription'] as Map<String, dynamic>?;
+    return SubscriptionStatus(
+      paymentsEnabled: (json['payments_enabled'] ?? false) as bool,
+      isPremium: (json['is_premium'] ?? false) as bool,
+      premiumUntil: json['premium_until'] as String?,
+      plan: sub?['plan'] as String?,
+      status: sub?['status'] as String?,
+      renewsOrEnds: sub?['renews_or_ends'] as String?,
+      willCancel: (sub?['will_cancel_at_period_end'] ?? false) as bool,
+    );
+  }
 }

@@ -120,6 +120,9 @@ class Collector:
     enabled: bool = True
     # Set when a source's terms require the operator to opt in explicitly.
     requires_review: bool = False
+    # The source's own websites. An item is "verified" only when its link is
+    # on one of these (see processing/verify.py).
+    trusted_hosts: tuple[str, ...] = ()
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
         raise NotImplementedError

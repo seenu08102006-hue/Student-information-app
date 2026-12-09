@@ -1,94 +1,90 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/models.dart';
-import '../core/store.dart';
+import '../core/providers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'event_detail.dart';
 import 'paged_list.dart';
-import 'profile_tab.dart';
 
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.state});
-
-  final AppState state;
-
-  @override
-  State<HomeScreen> createState() => _HomeScreenState();
+/// Tab positions, matching the order of the router's branches.
+class Tabs {
+  static const home = 0;
+  static const explore = 1;
+  static const calendar = 2;
+  static const saved = 3;
+  static const profile = 4;
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  static const _savedTab = 2;
+/// The signed-in frame: bottom navigation around whichever tab is showing.
+class AppShell extends ConsumerStatefulWidget {
+  const AppShell({super.key, required this.navigationShell});
 
-  int _tab = 0;
-  // Bumped every time the Saved tab is opened, so it always shows what was
-  // bookmarked from the other tabs in the meantime.
-  final _savedRefresh = ValueNotifier<int>(0);
+  final StatefulNavigationShell navigationShell;
 
+  @override
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
-    widget.state.addListener(_handlePendingOpen);
     // A tap that launched the app may already be waiting.
     WidgetsBinding.instance.addPostFrameCallback((_) => _handlePendingOpen());
   }
 
-  @override
-  void dispose() {
-    widget.state.removeListener(_handlePendingOpen);
-    _savedRefresh.dispose();
-    super.dispose();
-  }
-
-  /// Act on a tapped notification: open that event, or the feed for a summary.
-  Future<void> _handlePendingOpen() async {
+  /// Act on a tapped notification: open that event, or a tab for a summary.
+  void _handlePendingOpen() {
     if (!mounted) return;
-    final payload = widget.state.takePendingOpen();
+    final payload = ref.read(sessionProvider).pendingOpen;
     if (payload == null) return;
+    ref.read(sessionProvider.notifier).consumePendingOpen();
 
-    if (_tab != 0) setState(() => _tab = 0);
-    if (!payload.startsWith('event:')) return;
-    final id = int.tryParse(payload.substring('event:'.length));
-    if (id == null) return;
-
-    try {
-      final event = await widget.state.api.event(id);
-      if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => EventDetailScreen(state: widget.state, event: event),
-      ));
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+    if (payload.startsWith('event:')) {
+      final id = int.tryParse(payload.substring('event:'.length));
+      widget.navigationShell.goBranch(Tabs.home);
+      if (id != null) context.push('/event/$id');
+    } else if (payload == 'saved') {
+      _select(Tabs.saved);
+    } else {
+      widget.navigationShell.goBranch(Tabs.home);
     }
   }
 
-  void _selectTab(int index) {
-    if (index == _savedTab && _tab != _savedTab) _savedRefresh.value++;
-    setState(() => _tab = index);
+  void _select(int index) {
+    // Tabs stay alive once built, so the Saved tab must be told to reload
+    // each time it is opened or it would show what was saved at sign-in.
+    if (index == Tabs.saved && widget.navigationShell.currentIndex != Tabs.saved) {
+      ref.read(savedRefreshProvider.notifier).bump();
+    }
+    widget.navigationShell.goBranch(
+      index,
+      initialLocation: index == widget.navigationShell.currentIndex,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final tabs = [
-      FeedTab(state: widget.state),
-      ExploreTab(state: widget.state),
-      SavedTab(state: widget.state, refreshSignal: _savedRefresh),
-      ProfileTab(state: widget.state),
-    ];
+    ref.listen<String?>(
+      sessionProvider.select((s) => s.pendingOpen),
+      (_, next) {
+        if (next != null) _handlePendingOpen();
+      },
+    );
 
     return Scaffold(
-      body: IndexedStack(index: _tab, children: tabs),
+      body: widget.navigationShell,
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           border: Border(top: BorderSide(color: AppColors.border)),
         ),
         child: BottomNavigationBar(
-          currentIndex: _tab,
-          onTap: _selectTab,
+          currentIndex: widget.navigationShell.currentIndex,
+          onTap: _select,
           items: const [
             BottomNavigationBarItem(
                 icon: Icon(Icons.home_outlined),
@@ -98,6 +94,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icon(Icons.explore_outlined),
                 activeIcon: Icon(Icons.explore_rounded),
                 label: 'Explore'),
+            BottomNavigationBarItem(
+                icon: Icon(Icons.event_outlined),
+                activeIcon: Icon(Icons.event_rounded),
+                label: 'Calendar'),
             BottomNavigationBarItem(
                 icon: Icon(Icons.bookmark_border_rounded),
                 activeIcon: Icon(Icons.bookmark_rounded),
@@ -117,16 +117,14 @@ class _HomeScreenState extends State<HomeScreen> {
 // Home: the personalised feed
 // ---------------------------------------------------------------------------
 
-class FeedTab extends StatefulWidget {
-  const FeedTab({super.key, required this.state});
-
-  final AppState state;
+class FeedTab extends ConsumerStatefulWidget {
+  const FeedTab({super.key});
 
   @override
-  State<FeedTab> createState() => _FeedTabState();
+  ConsumerState<FeedTab> createState() => _FeedTabState();
 }
 
-class _FeedTabState extends State<FeedTab> {
+class _FeedTabState extends ConsumerState<FeedTab> {
   String? _category;
   int _total = 0;
 
@@ -144,7 +142,7 @@ class _FeedTabState extends State<FeedTab> {
 
   @override
   Widget build(BuildContext context) {
-    final user = widget.state.user;
+    final user = ref.watch(sessionProvider.select((s) => s.user));
 
     return Scaffold(
       appBar: AppBar(
@@ -157,9 +155,7 @@ class _FeedTabState extends State<FeedTab> {
             Text(
               user == null ? 'StudentPulse' : 'Hi, ${user.displayName}',
               style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4),
+                  fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.4),
             ),
             const SizedBox(height: 2),
             Text(
@@ -186,13 +182,10 @@ class _FeedTabState extends State<FeedTab> {
             child: PagedEventList(
               // The key makes a filter change rebuild the list from page 1.
               key: ValueKey('feed-${_category ?? 'all'}'),
-              state: widget.state,
               loader: (page) =>
-                  widget.state.api.feed(category: _category, page: page),
+                  ref.read(apiProvider).feed(category: _category, page: page),
               onCountChanged: (total) {
-                if (mounted && _category == null) {
-                  setState(() => _total = total);
-                }
+                if (mounted && _category == null) setState(() => _total = total);
               },
               emptyIcon: Icons.auto_awesome_outlined,
               emptyTitle: _category == null
@@ -213,16 +206,14 @@ class _FeedTabState extends State<FeedTab> {
 // Explore: search everything, personalisation aside
 // ---------------------------------------------------------------------------
 
-class ExploreTab extends StatefulWidget {
-  const ExploreTab({super.key, required this.state});
-
-  final AppState state;
+class ExploreTab extends ConsumerStatefulWidget {
+  const ExploreTab({super.key});
 
   @override
-  State<ExploreTab> createState() => _ExploreTabState();
+  ConsumerState<ExploreTab> createState() => _ExploreTabState();
 }
 
-class _ExploreTabState extends State<ExploreTab> {
+class _ExploreTabState extends ConsumerState<ExploreTab> {
   final _controller = TextEditingController();
   Timer? _debounce;
   String _query = '';
@@ -244,7 +235,7 @@ class _ExploreTabState extends State<ExploreTab> {
 
   Future<void> _loadTaxonomy() async {
     try {
-      final taxonomy = await widget.state.api.taxonomy();
+      final taxonomy = await ref.read(apiProvider).taxonomy();
       if (mounted) setState(() => _taxonomy = taxonomy);
     } on ApiException {
       // Filters are a convenience; search still works without them.
@@ -301,12 +292,11 @@ class _ExploreTabState extends State<ExploreTab> {
           Expanded(
             child: PagedEventList(
               key: ValueKey('explore-$_query-${_domain ?? 'all'}'),
-              state: widget.state,
-              loader: (page) => widget.state.api.explore(
-                query: _query.isEmpty ? null : _query,
-                domain: _domain,
-                page: page,
-              ),
+              loader: (page) => ref.read(apiProvider).explore(
+                    query: _query.isEmpty ? null : _query,
+                    domain: _domain,
+                    page: page,
+                  ),
               emptyIcon: Icons.search_off_rounded,
               emptyTitle: _query.isEmpty
                   ? 'Nothing here yet'
@@ -326,21 +316,17 @@ class _ExploreTabState extends State<ExploreTab> {
 // Saved
 // ---------------------------------------------------------------------------
 
-class SavedTab extends StatelessWidget {
-  const SavedTab({super.key, required this.state, this.refreshSignal});
-
-  final AppState state;
-  final Listenable? refreshSignal;
+class SavedTab extends ConsumerWidget {
+  const SavedTab({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(title: const Text('Saved'), titleSpacing: 20),
       body: PagedEventList(
-        state: state,
-        loader: (page) => state.api.bookmarks(page: page),
+        loader: (page) => ref.read(apiProvider).bookmarks(page: page),
         removeOnUnbookmark: true,
-        refreshSignal: refreshSignal,
+        refreshOn: savedRefreshProvider,
         emptyIcon: Icons.bookmark_border_rounded,
         emptyTitle: 'Nothing saved yet',
         emptyMessage:

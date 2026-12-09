@@ -1,15 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
-/// Pick study domains and the kinds of opportunity worth a notification.
-///
-/// Used twice: during sign-up, and later from the profile to change interests.
-class InterestsScreen extends StatefulWidget {
-  const InterestsScreen({
-    super.key,
+/// What the interests screen needs to know. Passed as the route's `extra`.
+class InterestsArgs {
+  const InterestsArgs({
     required this.taxonomy,
     required this.initialDomains,
     required this.initialCategories,
@@ -17,7 +15,8 @@ class InterestsScreen extends StatefulWidget {
     this.title = 'Your interests',
     this.subtitle =
         'Pick what you study and what you want to hear about. You can change this any time.',
-    this.busy = false,
+    this.domainLimit,
+    this.canUpgrade = false,
   });
 
   final Taxonomy taxonomy;
@@ -26,22 +25,67 @@ class InterestsScreen extends StatefulWidget {
   final String actionLabel;
   final String title;
   final String subtitle;
-  final bool busy;
+
+  /// How many domains may be followed. Null means no limit (Premium).
+  final int? domainLimit;
+
+  /// Signed-in students can be sent to the Premium screen; someone still
+  /// signing up cannot.
+  final bool canUpgrade;
+}
+
+typedef InterestsResult = ({List<String> domains, List<String> categories});
+
+/// Pick study domains and the kinds of opportunity worth a notification.
+///
+/// Used twice: during sign-up, and later from the profile to change interests.
+/// Pops with an [InterestsResult], or null if the student backs out.
+class InterestsScreen extends StatefulWidget {
+  const InterestsScreen({super.key, required this.args});
+
+  final InterestsArgs args;
 
   @override
   State<InterestsScreen> createState() => _InterestsScreenState();
 }
 
 class _InterestsScreenState extends State<InterestsScreen> {
-  late final Set<String> _domains = widget.initialDomains.toSet();
-  late final Set<String> _categories = widget.initialCategories.toSet();
+  late final Set<String> _domains = widget.args.initialDomains.toSet();
+  late final Set<String> _categories = widget.args.initialCategories.toSet();
 
   bool get _valid => _domains.isNotEmpty;
+  int? get _limit => widget.args.domainLimit;
+
+  void _toggleDomain(String key) {
+    if (_domains.contains(key)) {
+      setState(() => _domains.remove(key));
+      return;
+    }
+    final limit = _limit;
+    if (limit != null && _domains.length >= limit) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(
+              'Free accounts can follow up to $limit study domains.'),
+          action: widget.args.canUpgrade
+              ? SnackBarAction(
+                  label: 'Upgrade',
+                  onPressed: () => context.push('/premium'),
+                )
+              : null,
+        ));
+      return;
+    }
+    setState(() => _domains.add(key));
+  }
 
   @override
   Widget build(BuildContext context) {
+    final args = widget.args;
+    final limit = _limit;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(title: Text(args.title)),
       body: Column(
         children: [
           Expanded(
@@ -49,25 +93,39 @@ class _InterestsScreenState extends State<InterestsScreen> {
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
               children: [
                 Text(
-                  widget.subtitle,
+                  args.subtitle,
                   style: const TextStyle(
                       color: AppColors.textSecondary, fontSize: 14, height: 1.5),
                 ),
                 const SizedBox(height: 26),
-                const SectionLabel('Study domains'),
+                Row(
+                  children: [
+                    const Expanded(child: SectionLabel('Study domains')),
+                    if (limit != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          '${_domains.length} of $limit',
+                          style: TextStyle(
+                            color: _domains.length >= limit
+                                ? AppColors.warning
+                                : AppColors.textMuted,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final entry in widget.taxonomy.domains)
+                    for (final entry in args.taxonomy.domains)
                       SelectChip(
                         label: entry.label,
                         selected: _domains.contains(entry.key),
-                        onTap: () => setState(() {
-                          _domains.contains(entry.key)
-                              ? _domains.remove(entry.key)
-                              : _domains.add(entry.key);
-                        }),
+                        onTap: () => _toggleDomain(entry.key),
                       ),
                   ],
                 ),
@@ -77,7 +135,7 @@ class _InterestsScreenState extends State<InterestsScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final entry in widget.taxonomy.categories)
+                    for (final entry in args.taxonomy.categories)
                       SelectChip(
                         label: entry.label,
                         selected: _categories.contains(entry.key),
@@ -117,22 +175,16 @@ class _InterestsScreenState extends State<InterestsScreen> {
                     ),
                   ),
                 FilledButton(
-                  onPressed: _valid && !widget.busy
-                      ? () => Navigator.of(context).pop(
-                            (
-                              domains: _domains.toList(),
-                              categories: _categories.toList(),
-                            ),
-                          )
+                  onPressed: _valid
+                      ? () {
+                          final InterestsResult result = (
+                            domains: _domains.toList(),
+                            categories: _categories.toList(),
+                          );
+                          context.pop(result);
+                        }
                       : null,
-                  child: widget.busy
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2.2, color: Colors.white),
-                        )
-                      : Text(widget.actionLabel),
+                  child: Text(args.actionLabel),
                 ),
               ],
             ),

@@ -1,11 +1,17 @@
-"""Personalised feed, browsing, search and bookmarks."""
+"""Personalised feed, browsing, search, calendar and bookmarks."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import datetime, timedelta
 
-from ..processing.classifier import is_match, relevance_score
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, or_, select
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import Session
+
 from ..core.config import FEED_MAX_AGE_DAYS
-from ..core.db import get_connection, now_iso, row_to_dict, rows_to_dicts, transaction
+from ..core.db import get_db, now_utc
+from ..core.models import Bookmark, Event, EventDomain, Seen, User
+from ..processing.classifier import is_match, relevance_score
 from .deps import current_user, event_out, optional_user
 from .schemas import EventOut, FeedResponse, MessageResponse
 
@@ -16,24 +22,38 @@ router = APIRouter(prefix="/api", tags=["feed"])
 # 1 vCPU server.
 CANDIDATE_LIMIT = 600
 
-_BASE_SELECT = """
-SELECT e.*, (b.user_id IS NOT NULL) AS is_bookmarked
-FROM events e
-LEFT JOIN bookmarks b ON b.event_id = e.id AND b.user_id = ?
-WHERE e.active = 1
-  AND datetime(COALESCE(e.published_at, e.first_seen_at)) >= datetime('now', ?)
-"""
+
+def _recent_events():
+    """Active events from the last FEED_MAX_AGE_DAYS (or still open)."""
+    cutoff = now_utc() - timedelta(days=FEED_MAX_AGE_DAYS)
+    return select(Event).where(
+        Event.active.is_(True),
+        or_(
+            func.coalesce(Event.published_at, Event.first_seen_at) >= cutoff,
+            Event.deadline >= now_utc(),
+        ),
+    )
 
 
-def _age_clause() -> str:
-    return f"-{FEED_MAX_AGE_DAYS} days"
+def _bookmarked_ids(db: Session, user: User | None, event_ids: list[int]) -> set[int]:
+    if user is None or not event_ids:
+        return set()
+    return set(
+        db.scalars(
+            select(Bookmark.event_id).where(
+                Bookmark.user_id == user.id, Bookmark.event_id.in_(event_ids)
+            )
+        )
+    )
 
 
-def _paginate(items: list, page: int, page_size: int) -> tuple[list, int, bool]:
-    total = len(items)
+def _page(items: list, page: int, page_size: int) -> tuple[list, int, bool]:
     start = (page - 1) * page_size
-    window = items[start : start + page_size]
-    return window, total, start + page_size < total
+    return items[start : start + page_size], len(items), start + page_size < len(items)
+
+
+def _sort_time(event: Event) -> datetime:
+    return event.sort_time
 
 
 @router.get("/feed", response_model=FeedResponse)
@@ -41,63 +61,49 @@ def personalised_feed(
     category: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=50),
-    user: dict = Depends(current_user),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> FeedResponse:
     """Rank recent events for this student.
 
-    A student who has chosen no domains yet still gets a feed: it simply falls
-    back to recency, so the app is never empty on first launch.
+    A student who has chosen no domains yet still gets a feed: it falls back
+    to recency, so the app is never empty on first launch.
     """
-    conn = get_connection()
-    sql = _BASE_SELECT
-    params: list = [user["id"], _age_clause()]
-
+    query = _recent_events()
     if category:
-        sql += " AND e.category = ?"
-        params.append(category)
+        query = query.where(Event.category == category)
+    query = query.order_by(
+        func.coalesce(Event.published_at, Event.first_seen_at).desc()
+    ).limit(CANDIDATE_LIMIT)
+    events = db.scalars(query).all()
 
-    sql += " ORDER BY COALESCE(e.published_at, e.first_seen_at) DESC LIMIT ?"
-    params.append(CANDIDATE_LIMIT)
+    user_domains = list(user.domains or [])
+    user_categories = list(user.categories or [])
 
-    rows = rows_to_dicts(conn.execute(sql, params).fetchall())
-
-    user_domains = user.get("domains") or []
-    user_categories = user.get("categories") or []
-
-    scored = []
-    matching = []
-    for row in rows:
-        event_domains = row.get("domains") or []
+    scored: list[tuple[float, Event]] = []
+    matching: list[tuple[float, Event]] = []
+    for event in events:
         score = relevance_score(
-            event_domains,
-            row["category"],
-            user_domains,
-            user_categories,
-            row.get("published_at") or row.get("first_seen_at"),
+            event.domains, event.category, user_domains, user_categories,
+            event.sort_time.isoformat(),
         )
-        scored.append((score, row))
-        if is_match(event_domains, row["category"], user_domains, user_categories):
-            matching.append((score, row))
+        scored.append((score, event))
+        if is_match(event.domains, event.category, user_domains, user_categories):
+            matching.append((score, event))
 
+    # Fall back to everything only when nothing fits, so a student with very
+    # narrow interests still sees a feed instead of a blank page.
     if (user_domains or user_categories) and matching:
-        # Fall back to everything only when nothing fits, so a new student
-        # with very narrow interests still sees a feed instead of a blank page.
         scored = matching
 
-    # Two stable passes: newest first, then highest score first. Python's sort
-    # is stable, so items of equal score keep the newest-first order.
-    scored.sort(
-        key=lambda pair: pair[1].get("published_at") or pair[1]["first_seen_at"],
-        reverse=True,
-    )
+    # Two stable passes: newest first, then highest score first.
+    scored.sort(key=lambda pair: _sort_time(pair[1]), reverse=True)
     scored.sort(key=lambda pair: pair[0], reverse=True)
 
-    window, total, has_more = _paginate(scored, page, page_size)
+    window, total, has_more = _page(scored, page, page_size)
+    saved = _bookmarked_ids(db, user, [e.id for _, e in window])
     return FeedResponse(
-        items=[
-            event_out(row, bookmarked=bool(row.get("is_bookmarked")), score=score)
-            for score, row in window
-        ],
+        items=[event_out(e, bookmarked=e.id in saved, score=s) for s, e in window],
         page=page,
         page_size=page_size,
         total=total,
@@ -112,84 +118,104 @@ def browse_events(
     domain: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=50),
-    user: dict | None = Depends(optional_user),
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
 ) -> FeedResponse:
     """Browse or search everything, personalisation aside."""
-    conn = get_connection()
-    user_id = user["id"] if user else -1
-
-    sql = _BASE_SELECT
-    params: list = [user_id, _age_clause()]
-
+    query = _recent_events()
     if category:
-        sql += " AND e.category = ?"
-        params.append(category)
+        query = query.where(Event.category == category)
     if domain:
-        sql += " AND EXISTS (SELECT 1 FROM json_each(e.domains) WHERE value = ?)"
-        params.append(domain)
+        query = query.where(
+            Event.id.in_(select(EventDomain.event_id).where(EventDomain.domain == domain))
+        )
     if q:
-        sql += " AND (e.title LIKE ? OR e.summary LIKE ? OR e.organizer LIKE ?)"
         like = f"%{q.strip()}%"
-        params.extend([like, like, like])
+        query = query.where(
+            or_(Event.title.ilike(like), Event.summary.ilike(like), Event.organizer.ilike(like))
+        )
 
-    count_sql = f"SELECT COUNT(*) AS n FROM ({sql})"
-    total = conn.execute(count_sql, params).fetchone()["n"]
-
-    sql += " ORDER BY COALESCE(e.published_at, e.first_seen_at) DESC LIMIT ? OFFSET ?"
-    params.extend([page_size, (page - 1) * page_size])
-    rows = rows_to_dicts(conn.execute(sql, params).fetchall())
-
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.scalars(
+        query.order_by(func.coalesce(Event.published_at, Event.first_seen_at).desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    ).all()
+    saved = _bookmarked_ids(db, user, [e.id for e in rows])
     return FeedResponse(
-        items=[event_out(r, bookmarked=bool(r.get("is_bookmarked"))) for r in rows],
+        items=[event_out(e, bookmarked=e.id in saved) for e in rows],
         page=page,
         page_size=page_size,
-        total=total,
-        has_more=(page - 1) * page_size + len(rows) < total,
+        total=total or 0,
+        has_more=(page - 1) * page_size + len(rows) < (total or 0),
+    )
+
+
+@router.get("/calendar", response_model=FeedResponse)
+def calendar(
+    days: int = Query(default=60, ge=1, le=365),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
+) -> FeedResponse:
+    """What is closing or starting soon, soonest first.
+
+    Only items with a real date from the source or one the text explicitly
+    calls a deadline: nothing is guessed to fill the calendar.
+    """
+    now = now_utc()
+    horizon = now + timedelta(days=days)
+    soonest = func.coalesce(Event.deadline, Event.starts_at)
+    query = select(Event).where(
+        Event.active.is_(True), soonest >= now, soonest <= horizon
+    )
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.scalars(
+        query.order_by(soonest).limit(page_size).offset((page - 1) * page_size)
+    ).all()
+    saved = _bookmarked_ids(db, user, [e.id for e in rows])
+    return FeedResponse(
+        items=[event_out(e, bookmarked=e.id in saved) for e in rows],
+        page=page,
+        page_size=page_size,
+        total=total or 0,
+        has_more=(page - 1) * page_size + len(rows) < (total or 0),
     )
 
 
 @router.get("/events/{event_id}", response_model=EventOut)
 def read_event(
-    event_id: int, user: dict | None = Depends(optional_user)
+    event_id: int,
+    user: User | None = Depends(optional_user),
+    db: Session = Depends(get_db),
 ) -> EventOut:
-    conn = get_connection()
-    row = row_to_dict(
-        conn.execute(
-            """SELECT e.*, (b.user_id IS NOT NULL) AS is_bookmarked
-               FROM events e
-               LEFT JOIN bookmarks b ON b.event_id = e.id AND b.user_id = ?
-               WHERE e.id = ?""",
-            (user["id"] if user else -1, event_id),
-        ).fetchone()
-    )
-    if row is None:
+    event = db.get(Event, event_id)
+    if event is None:
         raise HTTPException(status_code=404, detail="Event not found.")
-    return event_out(row, bookmarked=bool(row.get("is_bookmarked")))
+    return event_out(event, bookmarked=event_id in _bookmarked_ids(db, user, [event_id]))
 
 
 @router.post("/events/{event_id}/bookmark", response_model=MessageResponse)
-def add_bookmark(event_id: int, user: dict = Depends(current_user)) -> MessageResponse:
-    conn = get_connection()
-    if conn.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone() is None:
+def add_bookmark(
+    event_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> MessageResponse:
+    if db.get(Event, event_id) is None:
         raise HTTPException(status_code=404, detail="Event not found.")
-    with transaction() as write:
-        write.execute(
-            """INSERT OR IGNORE INTO bookmarks (user_id, event_id, created_at)
-               VALUES (?, ?, ?)""",
-            (user["id"], event_id, now_iso()),
-        )
+    if db.get(Bookmark, (user.id, event_id)) is None:
+        db.add(Bookmark(user_id=user.id, event_id=event_id))
+        db.commit()
     return MessageResponse(message="Saved.")
 
 
 @router.delete("/events/{event_id}/bookmark", response_model=MessageResponse)
 def remove_bookmark(
-    event_id: int, user: dict = Depends(current_user)
+    event_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> MessageResponse:
-    with transaction() as conn:
-        conn.execute(
-            "DELETE FROM bookmarks WHERE user_id = ? AND event_id = ?",
-            (user["id"], event_id),
-        )
+    bookmark = db.get(Bookmark, (user.id, event_id))
+    if bookmark:
+        db.delete(bookmark)
+        db.commit()
     return MessageResponse(message="Removed.")
 
 
@@ -197,24 +223,16 @@ def remove_bookmark(
 def list_bookmarks(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=50),
-    user: dict = Depends(current_user),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> FeedResponse:
-    conn = get_connection()
-    total = conn.execute(
-        "SELECT COUNT(*) AS n FROM bookmarks WHERE user_id = ?", (user["id"],)
-    ).fetchone()["n"]
-    rows = rows_to_dicts(
-        conn.execute(
-            """SELECT e.*, 1 AS is_bookmarked
-               FROM bookmarks b JOIN events e ON e.id = b.event_id
-               WHERE b.user_id = ?
-               ORDER BY b.created_at DESC
-               LIMIT ? OFFSET ?""",
-            (user["id"], page_size, (page - 1) * page_size),
-        ).fetchall()
-    )
+    base = select(Bookmark).where(Bookmark.user_id == user.id)
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = db.scalars(
+        base.order_by(Bookmark.created_at.desc()).limit(page_size).offset((page - 1) * page_size)
+    ).all()
     return FeedResponse(
-        items=[event_out(r, bookmarked=True) for r in rows],
+        items=[event_out(b.event, bookmarked=True) for b in rows],
         page=page,
         page_size=page_size,
         total=total,
@@ -223,10 +241,10 @@ def list_bookmarks(
 
 
 @router.post("/events/{event_id}/seen", response_model=MessageResponse)
-def mark_seen(event_id: int, user: dict = Depends(current_user)) -> MessageResponse:
-    with transaction() as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO seen (user_id, event_id, seen_at) VALUES (?, ?, ?)",
-            (user["id"], event_id, now_iso()),
-        )
+def mark_seen(
+    event_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> MessageResponse:
+    if db.get(Event, event_id) is not None and db.get(Seen, (user.id, event_id)) is None:
+        db.add(Seen(user_id=user.id, event_id=event_id))
+        db.commit()
     return MessageResponse(message="Marked as read.")

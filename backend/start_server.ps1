@@ -8,12 +8,22 @@
 $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 
+# Windows tools fail on very long paths. SQLAlchemy's compiled parts load from
+# deep inside .venv, so a long project path shows up as "DLL load failed ...
+# The filename or extension is too long". Warn early instead of failing oddly.
+$deepest = Join-Path $PSScriptRoot ".venv\Lib\site-packages\sqlalchemy\util\_collections_cy.cp314-win_amd64.pyd"
+if ($deepest.Length -gt 240) {
+    Write-Host "This folder's path is long ($($deepest.Length) chars). If the server fails with 'The filename or extension is too long', move the project somewhere short, like D:\StudentPulse." -ForegroundColor Yellow
+}
+
 if (-not (Test-Path ".venv\Scripts\python.exe")) {
     Write-Host "First run: creating virtual environment..." -ForegroundColor Cyan
     python -m venv .venv
     .\.venv\Scripts\python.exe -m pip install --upgrade pip
-    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 }
+# Every start: cheap when everything is installed, and it picks up new packages
+# after an update (the database layer moved from SQLite-only to SQLAlchemy).
+.\.venv\Scripts\python.exe -m pip install --quiet -r requirements.txt
 
 # Instant push switches on by itself once the Firebase key is in place.
 $fcmKey = Join-Path $PSScriptRoot "data\firebase-service-account.json"

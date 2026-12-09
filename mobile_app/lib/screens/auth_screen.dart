@@ -1,21 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/models.dart';
-import '../core/store.dart';
+import '../core/providers.dart';
 import '../ui/theme.dart';
 import 'interests_screen.dart';
-import 'settings_screen.dart';
 
-class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, required this.state});
-
-  final AppState state;
+class AuthScreen extends ConsumerStatefulWidget {
+  const AuthScreen({super.key});
 
   @override
-  State<AuthScreen> createState() => _AuthScreenState();
+  ConsumerState<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends State<AuthScreen> {
+class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _formKey = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
@@ -52,7 +51,7 @@ class _AuthScreenState extends State<AuthScreen> {
     } else {
       setState(() => _busy = true);
       try {
-        await widget.state.signIn(_email.text.trim(), _password.text);
+        await ref.read(sessionProvider.notifier).signIn(_email.text.trim(), _password.text);
       } on ApiException catch (e) {
         _setError(e.message);
       } finally {
@@ -68,7 +67,7 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() => _busy = true);
     Taxonomy taxonomy;
     try {
-      taxonomy = await widget.state.api.taxonomy();
+      taxonomy = await ref.read(apiProvider).taxonomy();
     } on ApiException catch (e) {
       _setError(e.message);
       if (mounted) setState(() => _busy = false);
@@ -77,23 +76,23 @@ class _AuthScreenState extends State<AuthScreen> {
     if (!mounted) return;
     setState(() => _busy = false);
 
-    final picked = await Navigator.of(context).push<
-        ({List<String> domains, List<String> categories})>(
-      MaterialPageRoute(
-        builder: (_) => InterestsScreen(
-          taxonomy: taxonomy,
-          initialDomains: const [],
-          initialCategories: const [],
-          actionLabel: 'Create account',
-          title: 'Almost there',
-        ),
+    final picked = await context.push<InterestsResult>(
+      '/interests',
+      extra: InterestsArgs(
+        taxonomy: taxonomy,
+        initialDomains: const [],
+        initialCategories: const [],
+        actionLabel: 'Create account',
+        title: 'Almost there',
+        // A new account starts on the free plan.
+        domainLimit: taxonomy.freeDomainLimit,
       ),
     );
     if (picked == null || !mounted) return;
 
     setState(() => _busy = true);
     try {
-      await widget.state.register(
+      await ref.read(sessionProvider.notifier).register(
         email: _email.text.trim(),
         password: _password.text,
         name: _name.text.trim(),
@@ -328,11 +327,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 8),
                     TextButton.icon(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => SettingsScreen(state: widget.state),
-                        ),
-                      ),
+                      onPressed: () => context.push('/settings'),
                       icon: const Icon(Icons.dns_outlined, size: 17),
                       label: const Text('Server settings'),
                       style: TextButton.styleFrom(

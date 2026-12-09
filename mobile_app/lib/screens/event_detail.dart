@@ -1,48 +1,63 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/models.dart';
-import '../core/store.dart';
+import '../core/providers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
-class EventDetailScreen extends StatefulWidget {
-  const EventDetailScreen({
-    super.key,
-    required this.state,
-    required this.event,
-  });
+/// One announcement in full. Opened with an [Event] already in hand (from a
+/// list), or with only an id (from a notification), in which case it loads.
+class EventDetailScreen extends ConsumerStatefulWidget {
+  const EventDetailScreen({super.key, required this.eventId, this.initial});
 
-  final AppState state;
-  final Event event;
+  final int eventId;
+  final Event? initial;
 
   @override
-  State<EventDetailScreen> createState() => _EventDetailScreenState();
+  ConsumerState<EventDetailScreen> createState() => _EventDetailScreenState();
 }
 
-class _EventDetailScreenState extends State<EventDetailScreen> {
-  late Event _event = widget.event;
+class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
+  Event? _event;
+  String? _error;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    _event = widget.initial;
+    if (_event == null) {
+      _load();
+    }
     // Fire and forget: a failed read-marker is not worth interrupting anyone.
-    widget.state.api.markSeen(_event.id).catchError((_) {});
+    ref.read(apiProvider).markSeen(widget.eventId).catchError((_) {});
+  }
+
+  Future<void> _load() async {
+    try {
+      final event = await ref.read(apiProvider).event(widget.eventId);
+      if (mounted) setState(() => _event = event);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
   }
 
   Future<void> _toggleBookmark() async {
-    if (_saving) return;
+    final event = _event;
+    if (event == null || _saving) return;
     setState(() => _saving = true);
-    final wasSaved = _event.bookmarked;
+    final api = ref.read(apiProvider);
     try {
-      if (wasSaved) {
-        await widget.state.api.removeBookmark(_event.id);
+      if (event.bookmarked) {
+        await api.removeBookmark(event.id);
       } else {
-        await widget.state.api.addBookmark(_event.id);
+        await api.addBookmark(event.id);
       }
       if (!mounted) return;
-      setState(() => _event = _event.copyWith(bookmarked: !wasSaved));
+      setState(() => _event = event.copyWith(bookmarked: !event.bookmarked));
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -52,8 +67,8 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
     }
   }
 
-  Future<void> _open() async {
-    final uri = Uri.tryParse(_event.url);
+  Future<void> _open(Event event) async {
+    final uri = Uri.tryParse(event.url);
     if (uri == null) return;
     final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!launched && mounted) {
@@ -77,188 +92,276 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
     return '${local.day} ${months[local.month - 1]} ${local.year}, $hh:$mm';
   }
 
+  /// Hand the (possibly re-bookmarked) event back to the list that opened
+  /// this screen, however the student leaves: app-bar arrow or system back.
+  void _leave() => context.pop(_event);
+
   @override
   Widget build(BuildContext context) {
-    final accent = AppColors.forCategory(_event.category);
-    final facts = <({IconData icon, String label, String value})>[
-      if (_event.organizer.isNotEmpty)
-        (icon: Icons.apartment_rounded, label: 'Organiser', value: _event.organizer),
-      if (_event.prize.isNotEmpty)
-        (icon: Icons.emoji_events_outlined, label: 'Prize', value: _event.prize),
-      if (_event.location.isNotEmpty)
-        (icon: Icons.place_outlined, label: 'Location', value: _event.location),
-      if (_event.modeLabel.isNotEmpty)
-        (icon: Icons.sensors_rounded, label: 'Mode', value: _event.modeLabel),
-      if (_formatDate(_event.startsAt).isNotEmpty)
-        (icon: Icons.play_circle_outline_rounded, label: 'Starts', value: _formatDate(_event.startsAt)),
-      if (_formatDate(_event.deadline).isNotEmpty)
-        (icon: Icons.timer_outlined, label: 'Deadline', value: _formatDate(_event.deadline)),
-      (icon: Icons.rss_feed_rounded, label: 'Source', value: _event.sourceLabel),
-    ];
-
-    // Hand the (possibly re-bookmarked) event back to the list that opened
-    // this screen, however the student leaves: app-bar arrow or system back.
+    final event = _event;
     return PopScope<Event>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) Navigator.of(context).pop(_event);
+        if (!didPop) _leave();
       },
-      child: _buildScaffold(accent, facts),
+      child: Scaffold(
+        appBar: AppBar(
+          leading: BackButton(onPressed: _leave),
+          title: Text(event?.categoryLabel ?? 'Details'),
+          actions: [
+            if (event != null)
+              IconButton(
+                onPressed: _toggleBookmark,
+                tooltip: event.bookmarked ? 'Remove from saved' : 'Save',
+                icon: Icon(
+                  event.bookmarked
+                      ? Icons.bookmark_rounded
+                      : Icons.bookmark_border_rounded,
+                  color: event.bookmarked ? AppColors.accent : null,
+                ),
+              ),
+            const SizedBox(width: 4),
+          ],
+        ),
+        body: event != null
+            ? _body(event)
+            : _error != null
+                ? StateMessage(
+                    icon: Icons.error_outline_rounded,
+                    title: 'Could not open this',
+                    message: _error!,
+                    actionLabel: 'Try again',
+                    onAction: () {
+                      setState(() => _error = null);
+                      _load();
+                    },
+                  )
+                : const LoadingView(),
+        bottomNavigationBar: event == null
+            ? null
+            : Container(
+                padding: EdgeInsets.fromLTRB(
+                    20, 14, 20, 14 + MediaQuery.of(context).padding.bottom),
+                decoration: const BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border(top: BorderSide(color: AppColors.border)),
+                ),
+                child: FilledButton.icon(
+                  onPressed: () => _open(event),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  label: const Text('Open original page'),
+                ),
+              ),
+      ),
     );
   }
 
-  Widget _buildScaffold(
-      Color accent, List<({IconData icon, String label, String value})> facts) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_event.categoryLabel),
-        actions: [
-          IconButton(
-            onPressed: _toggleBookmark,
-            tooltip: _event.bookmarked ? 'Remove from saved' : 'Save',
-            icon: Icon(
-              _event.bookmarked
-                  ? Icons.bookmark_rounded
-                  : Icons.bookmark_border_rounded,
-              color: _event.bookmarked ? AppColors.accent : null,
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
-        children: [
-          Row(
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(iconForCategory(_event.category),
-                        size: 14, color: accent),
-                    const SizedBox(width: 6),
-                    Text(
-                      _event.categoryLabel,
-                      style: TextStyle(
-                          color: accent,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
+  Widget _body(Event event) {
+    final accent = AppColors.forCategory(event.category);
+    final facts = <({IconData icon, String label, String value, Color? color})>[
+      if (event.organizer.isNotEmpty)
+        (icon: Icons.apartment_rounded, label: 'Organiser', value: event.organizer, color: null),
+      if (event.eligibility.isNotEmpty)
+        (icon: Icons.school_outlined, label: 'Who can join', value: event.eligibility, color: null),
+      if (event.prize.isNotEmpty)
+        (icon: Icons.emoji_events_outlined, label: 'Prize', value: event.prize, color: null),
+      if (event.location.isNotEmpty)
+        (icon: Icons.place_outlined, label: 'Location', value: event.location, color: null),
+      if (event.modeLabel.isNotEmpty)
+        (icon: Icons.sensors_rounded, label: 'Mode', value: event.modeLabel, color: null),
+      if (_formatDate(event.startsAt).isNotEmpty)
+        (icon: Icons.play_circle_outline_rounded, label: 'Starts', value: _formatDate(event.startsAt), color: null),
+      if (_formatDate(event.deadline).isNotEmpty)
+        (
+          icon: Icons.timer_outlined,
+          label: 'Deadline',
+          value: '${_formatDate(event.deadline)}  ·  ${event.deadlineLabel}',
+          color: event.deadlineIsUrgent ? AppColors.warning : null,
+        ),
+      (icon: Icons.rss_feed_rounded, label: 'Source', value: event.sourceLabel, color: null),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(8),
               ),
-              const SizedBox(width: 10),
-              Text(_event.relativeTime,
-                  style: const TextStyle(
-                      color: AppColors.textMuted, fontSize: 12)),
-            ],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(iconForCategory(event.category), size: 14, color: accent),
+                  const SizedBox(width: 6),
+                  Text(
+                    event.categoryLabel,
+                    style: TextStyle(
+                        color: accent, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(event.relativeTime,
+                style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Text(
+          event.title,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 23,
+            fontWeight: FontWeight.w800,
+            height: 1.28,
+            letterSpacing: -0.4,
           ),
+        ),
+        if (event.summary.isNotEmpty) ...[
           const SizedBox(height: 16),
           Text(
-            _event.title,
+            event.summary,
             style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 23,
-              fontWeight: FontWeight.w800,
-              height: 1.28,
-              letterSpacing: -0.4,
-            ),
+                color: AppColors.textSecondary, fontSize: 15, height: 1.6),
           ),
-          if (_event.summary.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text(
-              _event.summary,
-              style: const TextStyle(
-                  color: AppColors.textSecondary, fontSize: 15, height: 1.6),
-            ),
-          ],
-          if (_event.domainLabels.isNotEmpty) ...[
-            const SizedBox(height: 22),
-            const SectionLabel('Matched to'),
-            Wrap(
-              spacing: 7,
-              runSpacing: 7,
-              children: [
-                for (final label in _event.domainLabels)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 11, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceAlt,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Text(label,
-                        style: const TextStyle(
-                            color: AppColors.textSecondary, fontSize: 12.5)),
+        ],
+        const SizedBox(height: 18),
+        _VerificationNotice(event: event),
+        if (event.domainLabels.isNotEmpty) ...[
+          const SizedBox(height: 22),
+          const SectionLabel('Matched to'),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              for (final label in event.domainLabels)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceAlt,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: AppColors.border),
                   ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 24),
-          const SectionLabel('Details'),
-          Container(
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Column(
-              children: [
-                for (var i = 0; i < facts.length; i++) ...[
-                  if (i > 0) const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 13),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(facts[i].icon,
-                            size: 16, color: AppColors.textMuted),
-                        const SizedBox(width: 11),
-                        SizedBox(
-                          width: 78,
-                          child: Text(facts[i].label,
-                              style: const TextStyle(
-                                  color: AppColors.textMuted, fontSize: 13)),
-                        ),
-                        Expanded(
-                          child: Text(
-                            facts[i].value,
+                  child: Text(label,
+                      style: const TextStyle(
+                          color: AppColors.textSecondary, fontSize: 12.5)),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 24),
+        const SectionLabel('Details'),
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < facts.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(facts[i].icon,
+                          size: 16, color: facts[i].color ?? AppColors.textMuted),
+                      const SizedBox(width: 11),
+                      SizedBox(
+                        width: 82,
+                        child: Text(facts[i].label,
                             style: const TextStyle(
-                                color: AppColors.textPrimary,
-                                fontSize: 13.5,
-                                height: 1.4),
-                          ),
+                                color: AppColors.textMuted, fontSize: 13)),
+                      ),
+                      Expanded(
+                        child: Text(
+                          facts[i].value,
+                          style: TextStyle(
+                              color: facts[i].color ?? AppColors.textPrimary,
+                              fontSize: 13.5,
+                              height: 1.4),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'StudentPulse collects announcements automatically from public '
+          'sources. Always confirm dates, eligibility and fees on the '
+          "organiser's own page before you apply.",
+          style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.5),
+        ),
+      ],
+    );
+  }
+}
+
+/// Says where the link points, in plain words. It checks provenance (is this
+/// link on the website of the source that reported it), not accuracy.
+class _VerificationNotice extends StatelessWidget {
+  const _VerificationNotice({required this.event});
+
+  final Event event;
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = event.verified;
+    final color = ok ? AppColors.success : AppColors.warning;
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(ok ? Icons.verified_outlined : Icons.warning_amber_rounded,
+              size: 19, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ok ? 'Link checked' : 'Link not checked',
+                  style: TextStyle(
+                      color: color, fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                if (event.verificationNote.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    event.verificationNote,
+                    style: const TextStyle(
+                        color: AppColors.textSecondary, fontSize: 12.5, height: 1.4),
+                  ),
+                ],
+                if (!ok) ...[
+                  const SizedBox(height: 3),
+                  const Text(
+                    'Be careful with links that leave the original website.',
+                    style: TextStyle(
+                        color: AppColors.textSecondary, fontSize: 12.5, height: 1.4),
                   ),
                 ],
               ],
             ),
           ),
         ],
-      ),
-      bottomNavigationBar: Container(
-        padding: EdgeInsets.fromLTRB(
-            20, 14, 20, 14 + MediaQuery.of(context).padding.bottom),
-        decoration: const BoxDecoration(
-          color: AppColors.surface,
-          border: Border(top: BorderSide(color: AppColors.border)),
-        ),
-        child: FilledButton.icon(
-          onPressed: _open,
-          icon: const Icon(Icons.open_in_new_rounded, size: 18),
-          label: const Text('Open original page'),
-        ),
       ),
     );
   }

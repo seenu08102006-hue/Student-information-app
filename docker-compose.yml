@@ -1,0 +1,69 @@
+# StudentPulse on one server: PostgreSQL + the API + automatic HTTPS.
+#
+#   cp .env.example .env        # then fill it in
+#   docker compose up -d --build
+#   docker compose exec api python -m app.cli create-owner you@example.com
+#
+# Only Caddy is exposed to the internet. The database and the API are reachable
+# from inside this stack only.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: studentpulse
+      POSTGRES_USER: studentpulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studentpulse -d studentpulse"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No "ports:" on purpose: nothing outside this stack can reach the database.
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://studentpulse:${POSTGRES_PASSWORD}@db:5432/studentpulse
+      STUDENTPULSE_SECRET: ${STUDENTPULSE_SECRET:?set STUDENTPULSE_SECRET in .env}
+      STUDENTPULSE_FCM_CREDENTIALS: ${STUDENTPULSE_FCM_CREDENTIALS:-}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    volumes:
+      - apidata:/data
+      # Optional Firebase key. Create ./secrets/firebase-service-account.json
+      # and set STUDENTPULSE_FCM_CREDENTIALS=/run/secrets/firebase.json in .env.
+      - ./secrets:/run/secrets:ro
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Your domain, e.g. api.example.com. Caddy gets and renews its
+      # HTTPS certificate on its own.
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  apidata:
+  caddy_data:
+  caddy_config:

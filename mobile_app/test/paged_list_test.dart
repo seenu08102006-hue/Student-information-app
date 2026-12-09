@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:studentpulse/core/models.dart';
+import 'package:studentpulse/core/providers.dart';
 import 'package:studentpulse/screens/paged_list.dart';
-import 'package:studentpulse/core/store.dart';
 import 'package:studentpulse/ui/theme.dart';
 
 Event _event(int id, String title, {bool bookmarked = true}) => Event.fromJson({
@@ -21,47 +23,58 @@ Event _event(int id, String title, {bool bookmarked = true}) => Event.fromJson({
       'location': '',
       'mode': '',
       'prize': '',
+      'verified': true,
       'first_seen_at': DateTime.now().toUtc().toIso8601String(),
       'bookmarked': bookmarked,
     });
 
+/// The list opens events through the router, so tests host it in one.
+Widget _host(Widget child) => ProviderScope(
+      child: MaterialApp.router(
+        theme: buildTheme(),
+        routerConfig: GoRouter(routes: [
+          GoRoute(path: '/', builder: (_, _) => Scaffold(body: child)),
+          GoRoute(
+              path: '/event/:id',
+              builder: (_, state) =>
+                  Scaffold(body: Text('detail ${state.pathParameters['id']}'))),
+        ]),
+      ),
+    );
+
 void main() {
-  // Regression: the Saved tab lives in an IndexedStack and was built once at
-  // sign-in, so items saved from Home never appeared until the app restarted.
-  testWidgets('refreshSignal reloads the list with what is saved now',
+  // Regression: the Saved tab is kept alive and was built once at sign-in, so
+  // items saved from Home never appeared until the app restarted.
+  testWidgets('refreshOn reloads the list with what is saved now',
       (tester) async {
     final saved = <Event>[];
     var loads = 0;
-    final signal = ValueNotifier<int>(0);
 
-    await tester.pumpWidget(MaterialApp(
-      theme: buildTheme(),
-      home: Scaffold(
-        body: PagedEventList(
-          state: AppState(),
-          refreshSignal: signal,
-          emptyTitle: 'Nothing saved yet',
-          loader: (page) async {
-            loads++;
-            return FeedPage(
-              items: List.of(saved),
-              page: 1,
-              pageSize: 20,
-              total: saved.length,
-              hasMore: false,
-            );
-          },
-        ),
+    await tester.pumpWidget(_host(
+      PagedEventList(
+        refreshOn: savedRefreshProvider,
+        emptyTitle: 'Nothing saved yet',
+        loader: (page) async {
+          loads++;
+          return FeedPage(
+            items: List.of(saved),
+            page: 1,
+            pageSize: 20,
+            total: saved.length,
+            hasMore: false,
+          );
+        },
       ),
     ));
     await tester.pumpAndSettle();
-
     expect(loads, 1);
     expect(find.text('Nothing saved yet'), findsOneWidget);
 
     // Student bookmarks something on another tab, then opens Saved.
     saved.add(_event(1, 'National AI Hackathon'));
-    signal.value++;
+    final container = ProviderScope.containerOf(
+        tester.element(find.byType(PagedEventList)));
+    container.read(savedRefreshProvider.notifier).bump();
     await tester.pumpAndSettle();
 
     expect(loads, 2);
@@ -71,21 +84,36 @@ void main() {
 
   testWidgets('no signal means no surprise reloads', (tester) async {
     var loads = 0;
-    await tester.pumpWidget(MaterialApp(
-      theme: buildTheme(),
-      home: Scaffold(
-        body: PagedEventList(
-          state: AppState(),
-          emptyTitle: 'Empty',
-          loader: (page) async {
-            loads++;
-            return FeedPage.empty;
-          },
-        ),
+    await tester.pumpWidget(_host(
+      PagedEventList(
+        emptyTitle: 'Empty',
+        loader: (page) async {
+          loads++;
+          return FeedPage.empty;
+        },
       ),
     ));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 2));
     expect(loads, 1);
+  });
+
+  testWidgets('tapping a card opens its detail route', (tester) async {
+    await tester.pumpWidget(_host(
+      PagedEventList(
+        emptyTitle: 'Empty',
+        loader: (page) async => FeedPage(
+          items: [_event(7, 'Open me', bookmarked: false)],
+          page: 1,
+          pageSize: 20,
+          total: 1,
+          hasMore: false,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open me'));
+    await tester.pumpAndSettle();
+    expect(find.text('detail 7'), findsOneWidget);
   });
 }

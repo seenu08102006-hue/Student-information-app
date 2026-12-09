@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>StudentPulse Admin</title>
+<style>
+  :root { --bg:#0b0d10; --card:#15181d; --line:#272c34; --text:#e8eaed; --mute:#9ba1ac; --accent:#6c8cff; --ok:#3dd68c; --bad:#f2555a; --warn:#f2a33c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:16px; padding:14px 20px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  header h1 { font-size:17px; margin:0; letter-spacing:-.2px; }
+  nav { display:flex; gap:4px; flex-wrap:wrap; }
+  nav button { background:none; border:0; color:var(--mute); padding:7px 12px; border-radius:8px; cursor:pointer; font:inherit; }
+  nav button.on { background:var(--card); color:var(--text); }
+  main { padding:20px; max-width:1200px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:12px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .stat .n { font-size:26px; font-weight:700; }
+  .stat .l { color:var(--mute); font-size:12px; margin-top:2px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mute); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.5px; }
+  tr:last-child td { border-bottom:0; }
+  input, select { background:var(--card); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:8px 10px; font:inherit; }
+  button.act { background:var(--card); border:1px solid var(--line); color:var(--text); border-radius:7px; padding:5px 9px; cursor:pointer; font:inherit; font-size:12px; margin:0 4px 4px 0; }
+  button.act:hover { border-color:var(--accent); }
+  button.danger:hover { border-color:var(--bad); color:var(--bad); }
+  button.primary { background:var(--accent); border:0; color:#fff; padding:9px 16px; border-radius:8px; cursor:pointer; font:inherit; font-weight:600; }
+  .row { display:flex; gap:10px; align-items:center; margin:0 0 14px; flex-wrap:wrap; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; border:1px solid var(--line); }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .mute { color:var(--mute); }
+  #login { max-width:340px; margin:12vh auto; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px; }
+  #login input { width:100%; margin-bottom:10px; }
+  #msg { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--card); border:1px solid var(--line); padding:10px 16px; border-radius:10px; display:none; }
+  .scroll { overflow-x:auto; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<div id="login">
+  <h1 style="margin:0 0 4px">StudentPulse Admin</h1>
+  <p class="mute" style="margin:0 0 14px">Owner sign-in only.</p>
+  <input id="email" type="email" placeholder="Email" autocomplete="username">
+  <input id="password" type="password" placeholder="Password" autocomplete="current-password">
+  <button class="primary" id="go" style="width:100%">Sign in</button>
+  <p id="loginerr" class="bad" style="margin:10px 0 0"></p>
+</div>
+
+<div id="app" style="display:none">
+  <header>
+    <h1>StudentPulse Admin</h1>
+    <nav id="nav"></nav>
+    <span style="flex:1"></span>
+    <button class="act" id="out">Sign out</button>
+  </header>
+  <main id="view"></main>
+</div>
+<div id="msg"></div>
+
+<script>
+"use strict";
+// Session token lives in sessionStorage: gone when the tab closes, never
+// written to disk, and not readable by other sites.
+const TOKEN_KEY = "sp_admin_token";
+const $ = (id) => document.getElementById(id);
+let token = sessionStorage.getItem(TOKEN_KEY);
+
+// Build elements with textContent only. Event titles and user names come from
+// the internet and from students; they must never be parsed as HTML.
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+function toast(text) { const m = $("msg"); m.textContent = text; m.style.display = "block"; setTimeout(() => m.style.display = "none", 3500); }
+
+async function api(path, opts = {}) {
+  const res = await fetch("/api/admin" + path, {
+    method: opts.method || "GET",
+    headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (res.status === 401 || res.status === 403) { signOut(); throw new Error("Signed out"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || ("Error " + res.status));
+  return data;
+}
+
+function signOut() { sessionStorage.removeItem(TOKEN_KEY); token = null; $("app").style.display = "none"; $("login").style.display = "block"; }
+
+$("go").onclick = async () => {
+  $("loginerr").textContent = "";
+  const res = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: $("email").value, password: $("password").value }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { $("loginerr").textContent = data.detail || "Sign-in failed"; return; }
+  if (data.user.role !== "owner") { $("loginerr").textContent = "This account is not an owner."; return; }
+  token = data.token; sessionStorage.setItem(TOKEN_KEY, token);
+  $("password").value = ""; start();
+};
+$("out").onclick = signOut;
+
+const TABS = { Dashboard: dashboard, Users: users, Events: events, Sources: sources, Plans: plans, Payments: payments, Audit: audit };
+function start() {
+  $("login").style.display = "none"; $("app").style.display = "block";
+  const nav = $("nav"); nav.replaceChildren();
+  for (const name of Object.keys(TABS)) nav.append(h("button", { onclick: () => show(name) }, name));
+  show("Dashboard");
+}
+async function show(name) {
+  [...$("nav").children].forEach((b) => b.classList.toggle("on", b.textContent === name));
+  const view = $("view"); view.replaceChildren(h("p", { class: "mute" }, "Loading…"));
+  try { view.replaceChildren(await TABS[name]()); } catch (e) { view.replaceChildren(h("p", { class: "bad" }, e.message)); }
+}
+
+const stat = (n, l, cls) => h("div", { class: "stat" }, h("div", { class: "n " + (cls || "") }, n), h("div", { class: "l" }, l));
+function table(cols, rows) {
+  return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, cols.map((c) => h("th", {}, c)))), h("tbody", {}, rows)));
+}
+
+async function dashboard() {
+  const d = await api("/dashboard");
+  return h("div", {},
+    h("div", { class: "grid" },
+      stat(d.students, "students"), stat(d.premium_students, "premium"), stat(d.conversion_percent + "%", "premium conversion"),
+      stat(d.new_students_7d, "new this week"), stat("₹" + d.revenue_30d_rupees, "payments, last 30 days"),
+      stat(d.events_total, "events stored"), stat(d.events_24h, "new in 24 h"), stat(d.events_hidden, "hidden by you"),
+      stat(d.events_unverified, "unverified links", d.events_unverified ? "warn" : ""), stat(d.devices, "phones registered"),
+      stat(d.collector.running ? "running" : "STOPPED", "collector", d.collector.running ? "ok" : "bad"),
+      stat(d.push.enabled ? "on" : "off", "instant push", d.push.enabled ? "ok" : "warn"),
+      stat(d.payments_enabled ? "on" : "off", "payments", d.payments_enabled ? "ok" : "warn")),
+    h("p", { class: "mute" }, d.revenue_note),
+    h("p", { class: "mute" }, "Last collector cycle: " + (d.collector.last_cycle_at || "none yet") + " · queue " + d.queue.pending + " waiting, " + d.queue.processed + " batches processed."));
+}
+
+async function users() {
+  const q = h("input", { placeholder: "Search email or name" });
+  const box = h("div");
+  const load = async () => {
+    const d = await api("/users?q=" + encodeURIComponent(q.value));
+    const act = (u, action, label, cls, extra) => h("button", { class: "act " + (cls || ""), onclick: async () => {
+      if (cls === "danger" && !confirm(label + " — " + u.email + "?")) return;
+      try { await api("/users/" + u.id, { method: "POST", body: { action, ...(extra || {}) } }); toast("Done"); load(); } catch (e) { toast(e.message); }
+    } }, label);
+    box.replaceChildren(h("p", { class: "mute" }, d.total + " accounts"), table(["Email", "Role", "Status", "Premium until", "Domains", "Joined", ""],
+      d.users.map((u) => h("tr", {},
+        h("td", {}, u.email, h("div", { class: "mute" }, u.name)), h("td", {}, u.role),
+        h("td", {}, h("span", { class: "pill " + (u.is_active ? "ok" : "bad") }, u.is_active ? "active" : "disabled")),
+        h("td", {}, u.premium_until || "—"), h("td", {}, (u.domains || []).join(", ")), h("td", {}, (u.created_at || "").slice(0, 10)),
+        h("td", {},
+          // The server refuses to disable, demote or delete owners, so the
+          // portal doesn't offer those buttons for them.
+          u.role === "owner" ? null : (u.is_active ? act(u, "disable", "Disable", "danger") : act(u, "enable", "Enable")),
+          act(u, "logout", "Sign out everywhere"), act(u, "grant_premium", "+30 days premium", "", { days: 30 }),
+          u.role === "owner" ? null : act(u, "revoke_premium", "Remove premium", "danger"),
+          u.role === "owner" ? null : h("button", { class: "act danger", onclick: async () => {
+            if (!confirm("Permanently delete " + u.email + " and their saved data? This cannot be undone.")) return;
+            try { await api("/users/" + u.id, { method: "DELETE" }); toast("Deleted"); load(); } catch (e) { toast(e.message); }
+          } }, "Delete"))))));
+  };
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") load(); });
+  await load();
+  return h("div", {}, h("div", { class: "row" }, q, h("button", { class: "act", onclick: load }, "Search"),
+    h("span", { class: "mute" }, "Passwords are stored only as salted hashes, so they cannot be shown, by design.")), box);
+}
+
+async function events() {
+  const q = h("input", { placeholder: "Search title" });
+  const only = h("select", {}, h("option", { value: "" }, "All"), h("option", { value: "unverified" }, "Unverified links"), h("option", { value: "hidden" }, "Hidden"));
+  const box = h("div");
+  const load = async () => {
+    const d = await api("/events?q=" + encodeURIComponent(q.value) + (only.value ? "&only=" + only.value : ""));
+    box.replaceChildren(h("p", { class: "mute" }, d.total + " events"), table(["Title", "Source", "Category", "Link check", ""],
+      d.events.map((e) => h("tr", {},
+        h("td", {}, h("a", { href: e.url, target: "_blank", rel: "noopener noreferrer" }, e.title)),
+        h("td", {}, e.source), h("td", {}, e.category),
+        h("td", {}, h("span", { class: e.verified ? "ok" : "warn" }, e.verified ? "verified" : "unverified"), h("div", { class: "mute" }, e.verification_note)),
+        h("td", {}, h("button", { class: "act " + (e.active ? "danger" : ""), onclick: async () => {
+          try { await api("/events/" + e.id, { method: "POST", body: { active: !e.active } }); toast(e.active ? "Hidden" : "Restored"); load(); } catch (x) { toast(x.message); }
+        } }, e.active ? "Hide" : "Restore"))))));
+  };
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") load(); }); only.onchange = load;
+  await load();
+  return h("div", {}, h("div", { class: "row" }, q, only, h("button", { class: "act", onclick: load }, "Search")), box);
+}
+
+async function sources() {
+  const d = await api("/sources");
+  return h("div", {}, h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
+      try { const r = await api("/collect", { method: "POST" }); toast("Ran " + r.ran + " sources"); show("Sources"); } catch (e) { toast(e.message); } } }, "Collect everything now")),
+    table(["Source", "Every", "Last run", "Failures (last 10)", "Events", "Last error"], d.sources.map((s) => h("tr", {},
+      h("td", {}, s.label), h("td", {}, Math.round(s.interval_seconds / 60) + " min"), h("td", {}, s.last_run || "never"),
+      h("td", { class: s.recent_failures ? "bad" : "ok" }, s.recent_failures + " / " + s.recent_runs), h("td", {}, s.events_total),
+      h("td", { class: "bad" }, s.last_error || "")))));
+}
+
+async function plans() {
+  const d = await api("/plans");
+  return h("div", {}, h("p", { class: "mute" }, "Prices apply to new subscriptions. Create each plan in your Razorpay dashboard first, then paste its plan id here."),
+    table(["Plan", "Price ₹", "Months", "Razorpay plan id", "Active", ""], d.plans.map((p) => {
+      const price = h("input", { value: p.price_rupees, size: 6 }); const pid = h("input", { value: p.provider_plan_id || "", placeholder: "plan_xxxxxxxx" });
+      const act = h("input", { type: "checkbox" }); act.checked = p.active;
+      return h("tr", {}, h("td", {}, p.name), h("td", {}, price), h("td", {}, p.period_months), h("td", {}, pid), h("td", {}, act),
+        h("td", {}, h("button", { class: "act", onclick: async () => {
+          try { await api("/plans/" + p.code, { method: "POST", body: { price_rupees: Number(price.value), provider_plan_id: pid.value, active: act.checked } }); toast("Saved"); } catch (e) { toast(e.message); }
+        } }, "Save")));
+    })));
+}
+
+async function payments() {
+  const [p, s] = await Promise.all([api("/payments"), api("/subscriptions")]);
+  return h("div", {}, h("h3", {}, "Subscriptions (" + s.total + ")"),
+    table(["User", "Plan", "Status", "Period ends", "Cancelling"], s.subscriptions.map((x) => h("tr", {}, h("td", {}, "#" + x.user_id), h("td", {}, x.plan), h("td", {}, x.status), h("td", {}, x.current_period_end || "—"), h("td", {}, x.cancel_at_period_end ? "yes" : "no")))),
+    h("h3", {}, "Payments (" + p.total + ")"),
+    table(["When", "User", "Amount", "Status", "Reference"], p.payments.map((x) => h("tr", {}, h("td", {}, (x.created_at || "").replace("T", " ").slice(0, 16)), h("td", {}, x.user_id ? "#" + x.user_id : "(deleted)"), h("td", {}, "₹" + x.amount_rupees), h("td", {}, x.status), h("td", {}, x.provider_payment_id)))));
+}
+
+async function audit() {
+  const d = await api("/audit");
+  return h("div", {}, h("p", { class: "mute" }, d.total + " entries, newest first. This log cannot be edited from the portal."),
+    table(["When (UTC)", "Action", "Who", "Target", "IP", "Detail"], d.entries.map((e) => h("tr", {},
+      h("td", {}, (e.at || "").replace("T", " ")), h("td", {}, e.action), h("td", {}, e.actor_id ? "#" + e.actor_id : "—"), h("td", {}, e.target), h("td", {}, e.ip), h("td", { class: "mute" }, JSON.stringify(e.detail || {}))))));
+}
+
+if (token) start();
+</script>
+</body>
+</html>

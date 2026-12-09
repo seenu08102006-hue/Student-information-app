@@ -15,7 +15,11 @@ from pathlib import Path
 import feedparser
 import httpx
 
+from urllib.parse import urlparse
+
 from ..core.config import BASE_DIR
+from ..processing.extract import date_range_end
+from ..processing.verify import registrable_domain
 from .base import (
     Collector,
     RawItem,
@@ -47,6 +51,7 @@ def squeeze(value: str, limit: int = 600) -> str:
 @register
 class DevpostCollector(Collector):
     name = "devpost"
+    trusted_hosts = ("devpost.com",)
     label = "Devpost hackathons"
     interval_seconds = 600
     URL = "https://devpost.com/api/hackathons"
@@ -93,6 +98,8 @@ class DevpostCollector(Collector):
                         prize=prize,
                         external_id=str(entry.get("id") or ""),
                         category_hint="hackathon",
+                        # "Nov 17, 2026 - Jan 12, 2027": entries close on the last date.
+                        deadline=(end.isoformat() if (end := date_range_end(dates)) else None),
                         extra_text=" ".join(themes + [dates]),
                     )
                 )
@@ -105,6 +112,7 @@ class DevpostCollector(Collector):
 @register
 class CodeforcesCollector(Collector):
     name = "codeforces"
+    trusted_hosts = ("codeforces.com",)
     label = "Codeforces contests"
     interval_seconds = 900
     URL = "https://codeforces.com/api/contest.list"
@@ -152,6 +160,7 @@ class CodeforcesCollector(Collector):
 @register
 class HackerEarthCollector(Collector):
     name = "hackerearth"
+    trusted_hosts = ("hackerearth.com",)
     label = "HackerEarth challenges"
     interval_seconds = 900
     URL = "https://www.hackerearth.com/chrome-extension/events/"
@@ -196,7 +205,8 @@ class HackerEarthCollector(Collector):
 # --------------------------------------------------------------------------
 class ArxivCollector(Collector):
     interval_seconds = 3600
-    URL = "http://export.arxiv.org/api/query"
+    URL = "https://export.arxiv.org/api/query"
+    trusted_hosts = ("arxiv.org",)
 
     def __init__(self, category: str, domain_text: str) -> None:
         self.category = category
@@ -222,6 +232,9 @@ class ArxivCollector(Collector):
             link = getattr(entry, "link", "")
             if not title or not link:
                 continue
+            # arXiv serves every page over HTTPS; its feed still says http.
+            if link.startswith("http://"):
+                link = "https://" + link[len("http://"):]
             authors = ", ".join(
                 strip_html(a.get("name", "")) for a in getattr(entry, "authors", [])[:4]
             )
@@ -267,8 +280,15 @@ class RssCollector(Collector):
         category_hint: str | None = None,
         domain_text: str = "",
         interval_seconds: int = 1800,
+        extra_trusted_hosts: tuple[str, ...] = (),
     ) -> None:
         self.name = name
+        # The feed's own site, plus any aliases the source also publishes on
+        # (a blog served from blog.example.com but fed from example.blog).
+        self.trusted_hosts = (
+            registrable_domain(urlparse(url).hostname or ""),
+            *extra_trusted_hosts,
+        )
         self.label = label
         self.url = url
         self.category_hint = category_hint
@@ -333,6 +353,7 @@ DEFAULT_FEEDS = [
         "name": "github_blog",
         "label": "GitHub blog",
         "url": "https://github.blog/feed/",
+        "trusted_hosts": ["github.com"],
         "category_hint": "news",
         "domain_text": "software open source developer programming",
     },
@@ -365,6 +386,7 @@ def load_configured_feeds() -> None:
                     category_hint=feed.get("category_hint"),
                     domain_text=feed.get("domain_text", ""),
                     interval_seconds=int(feed.get("interval_seconds", 1800)),
+                    extra_trusted_hosts=tuple(feed.get("trusted_hosts", ())),
                 )
             )
         except KeyError as exc:

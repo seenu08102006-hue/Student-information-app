@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:go_router/go_router.dart';
 
 import '../core/models.dart';
-import '../core/store.dart';
+import '../core/providers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'event_detail.dart';
 
 typedef EventLoader = Future<FeedPage> Function(int page);
 
@@ -12,20 +14,18 @@ typedef EventLoader = Future<FeedPage> Function(int page);
 ///
 /// Feed, Explore and Saved all need the same paging, bookmark toggling and
 /// error handling, so it lives here once.
-class PagedEventList extends StatefulWidget {
+class PagedEventList extends ConsumerStatefulWidget {
   const PagedEventList({
     super.key,
-    required this.state,
     required this.loader,
     required this.emptyTitle,
     this.emptyMessage = '',
     this.emptyIcon = Icons.inbox_rounded,
     this.onCountChanged,
     this.removeOnUnbookmark = false,
-    this.refreshSignal,
+    this.refreshOn,
   });
 
-  final AppState state;
   final EventLoader loader;
   final String emptyTitle;
   final String emptyMessage;
@@ -35,16 +35,16 @@ class PagedEventList extends StatefulWidget {
   /// On the Saved tab, un-bookmarking should drop the row immediately.
   final bool removeOnUnbookmark;
 
-  /// Each change reloads the list from page 1. Tabs live in an IndexedStack
-  /// and are built once, so without this the Saved tab would keep showing
+  /// Every change of this value reloads the list from page 1. Tabs are kept
+  /// alive and built once, so without this the Saved tab would keep showing
   /// whatever was saved at sign-in.
-  final Listenable? refreshSignal;
+  final ProviderListenable<int>? refreshOn;
 
   @override
-  State<PagedEventList> createState() => PagedEventListState();
+  ConsumerState<PagedEventList> createState() => PagedEventListState();
 }
 
-class PagedEventListState extends State<PagedEventList> {
+class PagedEventListState extends ConsumerState<PagedEventList> {
   final _scroll = ScrollController();
   final List<Event> _items = [];
 
@@ -58,17 +58,17 @@ class PagedEventListState extends State<PagedEventList> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    widget.refreshSignal?.addListener(_onRefreshSignal);
+    final refreshOn = widget.refreshOn;
+    if (refreshOn != null) {
+      ref.listenManual<int>(refreshOn, (_, _) {
+        if (mounted) _load();
+      });
+    }
     _load();
-  }
-
-  void _onRefreshSignal() {
-    if (mounted) _load();
   }
 
   @override
   void dispose() {
-    widget.refreshSignal?.removeListener(_onRefreshSignal);
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     super.dispose();
@@ -81,6 +81,14 @@ class PagedEventListState extends State<PagedEventList> {
     if (nearBottom && _hasMore && !_loadingMore && !_loading) {
       _loadMore();
     }
+  }
+
+  /// An expired or revoked login ends the session instead of showing an
+  /// error nobody can fix.
+  bool _handledAuthError(ApiException e) {
+    if (!e.isAuthError) return false;
+    ref.read(sessionProvider.notifier).signOut();
+    return true;
   }
 
   Future<void> _load() async {
@@ -101,7 +109,7 @@ class PagedEventListState extends State<PagedEventList> {
       });
       widget.onCountChanged?.call(page.total);
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || _handledAuthError(e)) return;
       setState(() {
         _error = e.message;
         _loading = false;
@@ -137,21 +145,22 @@ class PagedEventListState extends State<PagedEventList> {
     final index = _items.indexWhere((e) => e.id == event.id);
     if (index < 0) return;
     final wasSaved = event.bookmarked;
+    final api = ref.read(apiProvider);
 
     // Optimistic: the tap should feel instant, and we roll back on failure.
     setState(() => _items[index] = event.copyWith(bookmarked: !wasSaved));
 
     try {
       if (wasSaved) {
-        await widget.state.api.removeBookmark(event.id);
+        await api.removeBookmark(event.id);
         if (widget.removeOnUnbookmark && mounted) {
           setState(() => _items.removeWhere((e) => e.id == event.id));
         }
       } else {
-        await widget.state.api.addBookmark(event.id);
+        await api.addBookmark(event.id);
       }
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || _handledAuthError(e)) return;
       final current = _items.indexWhere((el) => el.id == event.id);
       if (current >= 0) {
         setState(() => _items[current] = event.copyWith(bookmarked: wasSaved));
@@ -162,11 +171,8 @@ class PagedEventListState extends State<PagedEventList> {
   }
 
   Future<void> _openDetail(Event event) async {
-    final updated = await Navigator.of(context).push<Event>(
-      MaterialPageRoute(
-        builder: (_) => EventDetailScreen(state: widget.state, event: event),
-      ),
-    );
+    final updated =
+        await context.push<Event>('/event/${event.id}', extra: event);
     if (!mounted || updated == null) return;
     // The detail screen may have saved or unsaved it. Mirror that on the card.
     final index = _items.indexWhere((e) => e.id == updated.id);

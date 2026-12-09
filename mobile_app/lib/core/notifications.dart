@@ -21,6 +21,8 @@ import 'storage.dart';
 ///
 /// Only one runs at a time, so a student never gets the same item twice.
 
+const _newItemsNotificationId = 1001;
+const _reminderNotificationId = 1002;
 const channelId = 'opportunities'; // must match the server's FCM channel_id
 const _periodicTaskName = 'studentpulse-check';
 
@@ -294,7 +296,15 @@ class Notifications {
     await appStorage.write(
         key: StoreKeys.notifyCursor, value: '${result.cursor}');
 
-    if (result.count == 0 || result.items.isEmpty) return 0;
+    // Premium deadline reminders ride along. Shown separately (own id) so
+    // a reminder never replaces a "new opportunities" notification.
+    final reminder = result.reminder;
+    if (reminder != null) {
+      await _show(reminder.title, reminder.body, reminder.payload,
+          id: _reminderNotificationId);
+    }
+
+    if (result.count == 0 || result.items.isEmpty) return reminder == null ? 0 : 1;
     final message = buildMessage(result.count, result.items);
     await _show(message.title, message.body, message.payload);
     return result.count;
@@ -307,12 +317,13 @@ class Notifications {
     await _show(message.title, message.body, message.payload);
   }
 
-  Future<void> _show(String title, String body, String payload) async {
+  Future<void> _show(String title, String body, String payload,
+      {int id = _newItemsNotificationId}) async {
     await _initLocal();
     await _local.show(
       // Same id each time: a newer summary replaces the older one instead of
       // stacking up a pile of notifications.
-      id: 1001,
+      id: id,
       title: title,
       body: body,
       payload: payload,

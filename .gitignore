@@ -29,3 +29,12 @@ mobile_app/android/**/*.keystore
 dist/
 *.apk
 *.aab
+
+# --- Docker stack: real values live here, never in git ------------------
+# (.env.example, the documented template, IS committed.)
+secrets/
+*.sqlite3
+*.sqlite3-*
+backups/
+*.sql.gz
+.pytest_cache/

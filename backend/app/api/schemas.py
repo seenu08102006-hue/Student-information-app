@@ -74,6 +74,11 @@ class UserOut(BaseModel):
     domains: list[str]
     categories: list[str]
     created_at: str
+    role: str = "student"
+    is_premium: bool = False
+    premium_until: str | None = None
+    # How many domains this account may follow (None = unlimited).
+    domain_limit: int | None = None
 
 
 class AuthResponse(BaseModel):
@@ -96,6 +101,12 @@ class EventOut(BaseModel):
     location: str
     mode: str
     prize: str
+    short_summary: str = ""
+    # Who may take part, quoted from the source; empty if it doesn't say.
+    eligibility: str = ""
+    # Link is on the reporting source's own site (see processing/verify.py).
+    verified: bool = False
+    verification_note: str = ""
     deadline: str | None
     starts_at: str | None
     published_at: str | None

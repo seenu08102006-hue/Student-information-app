@@ -13,9 +13,13 @@ import time
 
 from ..collectors import REGISTRY, make_client
 from ..core.config import SCHEDULER_TICK_SECONDS
-from ..core.db import now_iso
-from ..processing.ingest import has_succeeded_before, ingest_items, record_run
-from .push import notify_new_events
+from ..core.db import now_utc
+from ..processing.ingest import record_run
+from .pipeline import Batch, pipeline
+from .push import send_deadline_reminders
+
+# Deadline reminders are checked this often (premium feature).
+_REMINDER_EVERY_SECONDS = 30 * 60
 
 log = logging.getLogger("studentpulse.scheduler")
 
@@ -32,9 +36,12 @@ class Scheduler:
         self._stopping = asyncio.Event()
         self.last_cycle_at: str | None = None
         self.total_inserted = 0
+        self._next_reminder_check = 0.0
+        self.reminders_sent = 0
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
+        pipeline.start()
         if self._task is None or self._task.done():
             self._stopping.clear()
             self._task = asyncio.create_task(self._run(), name="studentpulse-collector")
@@ -49,10 +56,11 @@ class Scheduler:
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
             self._task = None
+        await pipeline.stop()
 
     # -- work --------------------------------------------------------------
     async def run_source(self, collector, client) -> tuple[int, int]:
-        started = now_iso()
+        started = now_utc()
         try:
             items = await collector.fetch(client)
         except Exception as exc:  # noqa: BLE001 - one bad source must not stop the rest
@@ -60,27 +68,26 @@ class Scheduler:
                 self._failures.get(collector.name, 0) + 1, _MAX_BACKOFF
             )
             log.warning("%s failed: %s: %s", collector.name, type(exc).__name__, exc)
-            record_run(collector.name, started, 0, 0, f"{type(exc).__name__}: {exc}")
+            await asyncio.to_thread(
+                record_run, collector.name, started, 0, 0, f"{type(exc).__name__}: {exc}"
+            )
             return 0, 0
 
         self._failures.pop(collector.name, None)
+        # Hand off to the processing queue: classify, verify, store, notify.
         try:
-            warmed_up = await asyncio.to_thread(has_succeeded_before, collector.name)
-            found, new_ids = await asyncio.to_thread(
-                ingest_items, collector.name, items
+            found, inserted = await pipeline.submit(
+                Batch(collector.name, items, collector.trusted_hosts, started)
             )
         except Exception as exc:  # noqa: BLE001
-            log.exception("%s ingest failed", collector.name)
-            record_run(collector.name, started, len(items), 0, str(exc))
+            log.exception("%s processing failed", collector.name)
+            await asyncio.to_thread(
+                record_run, collector.name, started, len(items), 0, str(exc)
+            )
             return len(items), 0
 
-        record_run(collector.name, started, found, len(new_ids))
-        self.total_inserted += len(new_ids)
-
-        if new_ids and warmed_up:
-            # Off the event loop: sending is blocking network I/O.
-            await asyncio.to_thread(notify_new_events, new_ids)
-        return found, len(new_ids)
+        self.total_inserted += inserted
+        return found, inserted
 
     def _schedule_next(self, collector) -> None:
         backoff = 2 ** self._failures.get(collector.name, 0)
@@ -120,7 +127,7 @@ class Scheduler:
 
         for collector in due:
             self._schedule_next(collector)
-        self.last_cycle_at = now_iso()
+        self.last_cycle_at = now_utc().isoformat(timespec="seconds")
         return results
 
     async def _run(self) -> None:
@@ -135,12 +142,22 @@ class Scheduler:
                 raise
             except Exception:  # noqa: BLE001
                 log.exception("collector cycle failed")
+            await self._maybe_send_reminders()
             try:
                 await asyncio.wait_for(
                     self._stopping.wait(), timeout=SCHEDULER_TICK_SECONDS
                 )
             except asyncio.TimeoutError:
                 continue
+
+    async def _maybe_send_reminders(self) -> None:
+        if time.monotonic() < self._next_reminder_check:
+            return
+        self._next_reminder_check = time.monotonic() + _REMINDER_EVERY_SECONDS
+        try:
+            self.reminders_sent += await asyncio.to_thread(send_deadline_reminders)
+        except Exception:  # noqa: BLE001
+            log.exception("deadline reminders failed")
 
     # -- introspection -----------------------------------------------------
     def status(self) -> dict:
@@ -150,6 +167,9 @@ class Scheduler:
             "sources": len(REGISTRY),
             "last_cycle_at": self.last_cycle_at,
             "total_inserted_since_boot": self.total_inserted,
+            "queue_pending": pipeline.pending,
+            "batches_processed": pipeline.processed,
+            "reminders_sent_since_boot": self.reminders_sent,
             "next_due": sorted(
                 (
                     {

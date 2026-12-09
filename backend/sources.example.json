@@ -24,6 +24,7 @@
     "name": "github_blog",
     "label": "GitHub blog",
     "url": "https://github.blog/feed/",
+    "trusted_hosts": ["github.com"],
     "category_hint": "news",
     "domain_text": "software open source developer programming"
   },

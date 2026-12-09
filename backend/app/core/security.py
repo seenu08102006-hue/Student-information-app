@@ -74,12 +74,18 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + padding)
 
 
-def create_token(user_id: int, email: str) -> str:
+def create_token(user_id: int, token_version: int = 0) -> str:
+    """Signed login token.
+
+    Carries no personal data (tokens can be decoded by whoever holds them).
+    "tv" must match the user's current token_version, so bumping that number
+    (disable account, sign out everywhere) kills every older token at once.
+    """
     header = {"alg": "HS256", "typ": "JWT"}
     issued = int(time.time())
     payload = {
         "sub": str(user_id),
-        "email": email,
+        "tv": token_version,
         "iat": issued,
         "exp": issued + TOKEN_TTL_SECONDS,
     }
@@ -97,6 +103,13 @@ def decode_token(token: str) -> dict[str, Any] | None:
     try:
         header_b64, payload_b64, signature_b64 = token.split(".")
     except ValueError:
+        return None
+    # Only our own algorithm is accepted ("alg": "none" tricks fail here).
+    try:
+        header = json.loads(_b64url_decode(header_b64))
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(header, dict) or header.get("alg") != "HS256":
         return None
     signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
     expected = hmac.new(SECRET_KEY.encode(), signing_input, hashlib.sha256).digest()

@@ -1,31 +1,40 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>StudentPulse flowcharts</title>
 <style>body{font-family:system-ui;background:#fff;margin:24px} .err{color:#c00;font-weight:600} h2{margin-top:40px}</style>
-</head><body><h1>StudentPulse flowcharts</h1><h2>1. 24/7 collection engine (built)</h2><div class="err" id="e0"></div><pre class="mermaid" id="m0">flowchart TD
-    A[&quot;Server starts&quot;] --&gt; B[&quot;Create database tables if missing&quot;]
+</head><body><h1>StudentPulse flowcharts</h1><h2>1. 24/7 collection engine</h2><div class="err" id="e0"></div><pre class="mermaid" id="m0">flowchart TD
+    A[&quot;Server starts&quot;] --&gt; B[&quot;Run database migrations (Alembic)&quot;]
     B --&gt; C{&quot;STUDENTPULSE_COLLECTOR set to 0?&quot;}
     C --&gt;|Yes| C1[&quot;Serve the API only, no collecting&quot;]
     C --&gt;|No| D[&quot;Load 15 sources:&lt;br/&gt;Devpost, Codeforces, HackerEarth,&lt;br/&gt;8 arXiv fields, RSS feeds from sources.json&quot;]
-    D --&gt; E[&quot;Stagger first runs 1.5 s apart&quot;]
+    D --&gt; E[&quot;Start 2 queue workers, stagger first runs 1.5 s apart&quot;]
     E --&gt; F[&quot;Wake up every 60 s&quot;]
-    F --&gt; G{&quot;Any source due?&quot;}
+    F --&gt; RM{&quot;30 minutes since the last&lt;br/&gt;reminder check?&quot;}
+    RM --&gt;|Yes| RM1[&quot;Premium deadline reminders, see chart 2&quot;]
+    RM --&gt;|No| G
+    RM1 --&gt; G{&quot;Any source due?&quot;}
     G --&gt;|No| F
-    G --&gt;|Yes| H[&quot;Run due sources, at most 4 at once,&lt;br/&gt;at least 2 s between requests to one website&quot;]
+    G --&gt;|Yes| H[&quot;Fetch due sources, at most 4 at once,&lt;br/&gt;at least 2 s between requests to one website&quot;]
     H --&gt; I{&quot;Fetch succeeded?&quot;}
 
     I --&gt;|&quot;No: timeout, HTTP error, bad data&quot;| J[&quot;Record failed run, failures + 1&quot;]
     J --&gt; K[&quot;Next run = interval x 2^failures, max 64x,&lt;br/&gt;plus random jitter&quot;]
     K --&gt; F
 
-    I --&gt;|Yes| L[&quot;Take next item&quot;]
+    I --&gt;|Yes| Q[&quot;Put the batch on the processing queue&lt;br/&gt;(bounded: fetching waits if it is full)&quot;]
+    Q --&gt; L[&quot;A worker takes the next item&quot;]
     L --&gt; M{&quot;Has a title and a link?&quot;}
     M --&gt;|No| SKIP[&quot;Skip item&quot;]
     M --&gt;|Yes| N[&quot;Clean text: strip HTML, lowercase&quot;]
     N --&gt; O[&quot;Category: the source&#x27;s own label,&lt;br/&gt;else keyword match, else News&quot;]
     O --&gt; P[&quot;Domains: keyword match, best 4,&lt;br/&gt;none matched = General&quot;]
-    P --&gt; Q[&quot;Fingerprint = cleaned URL + sorted title words&quot;]
-    Q --&gt; R{&quot;Fingerprint already stored?&quot;}
+    P --&gt; X{&quot;Category is an opportunity?&lt;br/&gt;hackathon, contest, quiz, internship,&lt;br/&gt;scholarship, workshop, conference&quot;}
+    X --&gt;|Yes| X1[&quot;Quote eligibility from the description,&lt;br/&gt;take a deadline only if the text calls&lt;br/&gt;a future date a deadline&quot;]
+    X --&gt;|&quot;No: news or research&quot;| X2[&quot;No eligibility or text deadline&quot;]
+    X1 --&gt; V
+    X2 --&gt; V[&quot;Verify: is the link HTTPS and on the&lt;br/&gt;source&#x27;s own website? Record why&quot;]
+    V --&gt; FP[&quot;Fingerprint = cleaned URL + sorted title words&quot;]
+    FP --&gt; R{&quot;Fingerprint already stored?&quot;}
     R --&gt;|&quot;Yes: duplicate&quot;| SKIP
-    R --&gt;|No| S[&quot;Store event, note its id&quot;]
+    R --&gt;|No| S[&quot;Insert event (a unique rule in the database&lt;br/&gt;settles races between workers)&quot;]
     SKIP --&gt; MORE{&quot;More items?&quot;}
     S --&gt; MORE
     MORE --&gt;|Yes| L
@@ -33,12 +42,12 @@
 
     T --&gt; U{&quot;Any new events?&quot;}
     U --&gt;|No| Z[&quot;Next run = normal interval + jitter&quot;]
-    U --&gt;|Yes| V{&quot;Has this source had a clean run before?&quot;}
-    V --&gt;|&quot;No: first fill of an empty table&quot;| Z
-    V --&gt;|Yes| W{&quot;Firebase key configured?&quot;}
+    U --&gt;|Yes| W0{&quot;Has this source had a clean run before?&quot;}
+    W0 --&gt;|&quot;No: first fill of an empty table&quot;| Z
+    W0 --&gt;|Yes| W{&quot;Firebase key configured?&quot;}
     W --&gt;|&quot;No: phones pull instead, see chart 2&quot;| Z
-    W --&gt;|Yes| X[&quot;For each student with a registered phone:&lt;br/&gt;match = shares a domain OR chose this category&quot;]
-    X --&gt; Y{&quot;How many matches?&quot;}
+    W --&gt;|Yes| XX[&quot;For each active student with a registered phone:&lt;br/&gt;match = shares a domain OR chose this category&quot;]
+    XX --&gt; Y{&quot;How many matches?&quot;}
     Y --&gt;|0| Z
     Y --&gt;|1| Y1[&quot;New hackathon · Organiser&lt;br/&gt;tapping opens that event&quot;]
     Y --&gt;|&quot;2 or more&quot;| Y2[&quot;N new opportunities for you&lt;br/&gt;tapping opens the feed&quot;]
@@ -51,21 +60,27 @@
     FD --&gt; Z
     FE --&gt; Z
     Z --&gt; F
-</pre><h2>2. Notifications on the phone (built)</h2><div class="err" id="e1"></div><pre class="mermaid" id="m1">flowchart TD
+</pre><h2>2. Notifications and reminders</h2><div class="err" id="e1"></div><pre class="mermaid" id="m1">flowchart TD
     A[&quot;App opens, or student signs in&quot;] --&gt; B{&quot;Notifications switched on in Profile?&quot;}
     B --&gt;|No| B1[&quot;Nothing scheduled&quot;]
     B --&gt;|Yes| C[&quot;Ask permission on Android 13+&quot;]
     C --&gt; D{&quot;Starting point saved?&quot;}
-    D --&gt;|No| E[&quot;Ask server for latest event id&lt;br/&gt;and save it as the starting point&quot;]
-    D --&gt;|Yes| F
-    E --&gt; F{&quot;APK built with Firebase settings,&lt;br/&gt;and registration works?&quot;}
-    F --&gt;|Yes| G[&quot;Send phone token to server,&lt;br/&gt;cancel the background check&quot;]
-    G --&gt; G1[&quot;Server pushes within seconds, chart 1&quot;]
-    F --&gt;|No| H[&quot;Schedule background check:&lt;br/&gt;every 15 min, only with internet&quot;]
-    H --&gt; I[&quot;Android runs the check, even if the app is closed&quot;]
-    I --&gt; J[&quot;Ask server: new matches after my starting point?&quot;]
+    D --&gt;|No| E[&quot;Ask server for the latest event id&lt;br/&gt;and save it as the starting point&quot;]
+    D --&gt;|Yes| F0
+    E --&gt; F0[&quot;Schedule the background check:&lt;br/&gt;every 15 min, only with internet&quot;]
+    F0 --&gt; F{&quot;APK built with Firebase settings?&quot;}
+    F --&gt;|No| H
+    F --&gt;|Yes| G[&quot;Register for push. When Firebase hands back&lt;br/&gt;a token and the server accepts it,&lt;br/&gt;cancel the background check&quot;]
+    G --&gt; G1{&quot;Registered?&quot;}
+    G1 --&gt;|&quot;Yes&quot;| G2[&quot;Server pushes within seconds, chart 1&quot;]
+    G1 --&gt;|&quot;No or silent: wrong key&quot;| H[&quot;Background check keeps running&quot;]
+    H --&gt; I[&quot;Android runs it, even if the app is closed&quot;]
+    I --&gt; J[&quot;Ask server: anything new after my starting point?&quot;]
     J --&gt; K[&quot;Save the new starting point&quot;]
-    K --&gt; L{&quot;How many new matches?&quot;}
+    K --&gt; RM{&quot;Premium, and a saved item&#x27;s deadline&lt;br/&gt;is within 48 hours, not yet reminded?&quot;}
+    RM --&gt;|Yes| RM1[&quot;Show &#x27;Deadline in N hours&#x27;,&lt;br/&gt;mark that item as reminded&quot;]
+    RM --&gt;|No| L
+    RM1 --&gt; L{&quot;How many new matches?&quot;}
     L --&gt;|0| H
     L --&gt;|1| M[&quot;New hackathon · Organiser&quot;]
     L --&gt;|&quot;2 or more&quot;| N[&quot;N new opportunities for you&quot;]
@@ -77,39 +92,45 @@
     P --&gt;|Ignored| H
 
     S[&quot;Sign out or delete account&quot;] --&gt; T[&quot;Cancel background check,&lt;br/&gt;unregister phone, forget starting point&quot;]
-</pre><h2>3. Subscriptions (design, not built)</h2><div class="err" id="e2"></div><pre class="mermaid" id="m2">flowchart TD
-    A[&quot;Student signs up&quot;] --&gt; B[&quot;Free plan by default&quot;]
-    B --&gt; C[&quot;Taps Upgrade, picks Monthly, Quarterly or Yearly&quot;]
-    C --&gt; D[&quot;App asks OUR server to start a subscription&quot;]
-    D --&gt; E[&quot;Server creates it with the payment provider,&lt;br/&gt;gets back a subscription id&quot;]
-    E --&gt; F[&quot;App opens the provider&#x27;s checkout:&lt;br/&gt;UPI AutoPay or card&quot;]
-    F --&gt; G{&quot;Student completes payment?&quot;}
-    G --&gt;|&quot;Cancelled or failed&quot;| H[&quot;Nothing changes, still Free&quot;]
-    H --&gt; C
-    G --&gt;|Yes| I[&quot;App sends payment id + signature to server&quot;]
-    I --&gt; J{&quot;Server: signature valid?&quot;}
-    J --&gt;|No| J1[&quot;Reject and log, still Free&quot;]
-    J --&gt;|Yes| ACT
+</pre><h2>3. Subscriptions</h2><div class="err" id="e2"></div><pre class="mermaid" id="m2">flowchart TD
+    A[&quot;Student signs up&quot;] --&gt; B[&quot;Free plan: 3 study domains,&lt;br/&gt;feed, calendar, bookmarks, notifications&quot;]
+    B --&gt; C[&quot;Profile &gt; Upgrade to Premium&quot;]
+    C --&gt; D{&quot;Payments switched on&lt;br/&gt;(all 3 Razorpay keys set)?&quot;}
+    D --&gt;|No| D1[&quot;Screen says so, plans show prices only&quot;]
+    D --&gt;|Yes| E[&quot;Student picks Monthly, Quarterly or Yearly&quot;]
+    E --&gt; F[&quot;App asks OUR server to start a subscription&quot;]
+    F --&gt; G{&quot;Plan has a Razorpay plan id,&lt;br/&gt;and no subscription already running?&quot;}
+    G --&gt;|No| G1[&quot;Refused with a clear message&quot;]
+    G --&gt;|Yes| H[&quot;Server creates the subscription at Razorpay,&lt;br/&gt;stores it as &#x27;created&#x27;&quot;]
+    H --&gt; I[&quot;App opens Razorpay&#x27;s hosted payment page&lt;br/&gt;in the browser&quot;]
+    I --&gt; J{&quot;Student pays?&quot;}
+    J --&gt;|&quot;Cancelled or failed&quot;| J1[&quot;Nothing changes: still Free&quot;]
+    J --&gt;|Yes| K[&quot;Razorpay sends a signed webhook to the server&quot;]
 
-    WH[&quot;Provider sends a signed webhook:&lt;br/&gt;activated or charged&quot;] --&gt; WV{&quot;Webhook signature valid&lt;br/&gt;and event not seen before?&quot;}
-    WV --&gt;|No| WV1[&quot;Ignore and log&quot;]
-    WV --&gt;|Yes| ACT
+    K --&gt; L{&quot;Signature valid?&quot;}
+    L --&gt;|No| L1[&quot;400, logged, nothing applied&quot;]
+    L --&gt;|Yes| M{&quot;Event id seen before?&quot;}
+    M --&gt;|&quot;Yes: repeat delivery&quot;| M1[&quot;Ignored: premium cannot be extended twice&quot;]
+    M --&gt;|No| N[&quot;Record the event id, then apply it&quot;]
 
-    ACT[&quot;Set premium_until = end of the paid period,&lt;br/&gt;save the payment record&quot;] --&gt; P[&quot;Premium features unlocked.&lt;br/&gt;The server checks the plan on every request&quot;]
+    N --&gt; N1{&quot;Event type&quot;}
+    N1 --&gt;|&quot;activated / charged&quot;| O[&quot;premium_until = end of the paid period&lt;br/&gt;(only ever moves later), record the payment&quot;]
+    N1 --&gt;|&quot;pending: renewal failed&quot;| P[&quot;Grace period of 3 days while Razorpay retries&quot;]
+    N1 --&gt;|&quot;halted&quot;| Q[&quot;Premium ends when the period ends&quot;]
+    N1 --&gt;|&quot;cancelled&quot;| Q
+    N1 --&gt;|&quot;refund.processed&quot;| R[&quot;premium_until = now: ends immediately&quot;]
 
-    P --&gt; Q[&quot;Next billing date: provider charges automatically&quot;]
-    Q --&gt; R{&quot;Charge succeeds?&quot;}
-    R --&gt;|Yes| WH
-    R --&gt;|No| T[&quot;Grace period: keep premium,&lt;br/&gt;provider retries, remind the student&quot;]
-    T --&gt; U{&quot;Paid within the retries?&quot;}
-    U --&gt;|Yes| WH
-    U --&gt;|No| V[&quot;No renewal&quot;]
+    O --&gt; S[&quot;Server checks premium on every request.&lt;br/&gt;Unlimited domains, deadline reminders unlock&quot;]
+    P --&gt; S
+    S --&gt; T[&quot;App: &#x27;Check again&#x27; or return to the app&lt;br/&gt;refreshes the account from the server&quot;]
 
-    P --&gt; W[&quot;Student cancels&quot;] --&gt; V
-    P --&gt; RF[&quot;Refund issued&quot;] --&gt; RF1[&quot;Premium ends now&quot;]
-    V --&gt; X[&quot;Premium continues until premium_until&quot;]
-    X --&gt; Y[&quot;Daily job: premium_until passed, set plan to Free&quot;]
-    RF1 --&gt; B
+    S --&gt; U{&quot;Student taps Stop renewing?&quot;}
+    U --&gt;|Yes| V[&quot;Server cancels at the end of the cycle at Razorpay.&lt;br/&gt;Premium continues until the paid period ends&quot;]
+    S --&gt; W{&quot;Student deletes their account?&quot;}
+    W --&gt;|Yes| X[&quot;Server cancels at Razorpay immediately.&lt;br/&gt;If Razorpay can&#x27;t be reached, the subscription id&lt;br/&gt;goes in the audit log for manual cancellation.&lt;br/&gt;Payment records stay, detached from the person&quot;]
+    Q --&gt; Y[&quot;premium_until passes: back to Free&quot;]
+    V --&gt; Y
+    R --&gt; Y
     Y --&gt; B
 </pre>
 <script type="module">
@@ -119,8 +140,8 @@ const results=[];
 for (const el of document.querySelectorAll('pre.mermaid')) {
   const i=el.id.slice(1);
   try { await mermaid.parse(el.textContent); results.push('chart '+i+': ok'); }
-  catch(e) { document.getElementById('e'+i).textContent='SYNTAX ERROR: '+e.message; results.push('chart '+i+': ERROR '+e.message); }
+  catch(e) { document.getElementById('e'+i).textContent='SYNTAX ERROR: '+e.message; results.push('chart '+i+': ERROR '+e.message.split(String.fromCharCode(10))[0]); }
 }
 await mermaid.run({querySelector:'pre.mermaid'});
-window.__results=results; document.title='rendered: '+results.join(' | ');
+document.title='rendered: '+results.join(' | ');
 </script></body></html>

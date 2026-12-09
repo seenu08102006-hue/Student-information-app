@@ -1,0 +1,19 @@
+# HTTPS in front of the API. {$DOMAIN} comes from docker-compose.yml / .env.
+{$DOMAIN} {
+	# Don't let browsers guess types or embed this site in a frame.
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		-Server
+	}
+
+	# Cap request bodies: the API takes small JSON, never uploads.
+	request_body {
+		max_size 1MB
+	}
+
+	reverse_proxy api:8000 {
+		# Tell the API the original request was HTTPS (turns on HSTS there).
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

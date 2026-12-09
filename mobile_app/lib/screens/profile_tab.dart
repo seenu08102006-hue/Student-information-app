@@ -1,23 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/models.dart';
 import '../core/notifications.dart';
-import '../core/store.dart';
+import '../core/providers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'interests_screen.dart';
-import 'settings_screen.dart';
 
-class ProfileTab extends StatefulWidget {
-  const ProfileTab({super.key, required this.state});
-
-  final AppState state;
+class ProfileTab extends ConsumerStatefulWidget {
+  const ProfileTab({super.key});
 
   @override
-  State<ProfileTab> createState() => _ProfileTabState();
+  ConsumerState<ProfileTab> createState() => _ProfileTabState();
 }
 
-class _ProfileTabState extends State<ProfileTab> {
+class _ProfileTabState extends ConsumerState<ProfileTab> {
   bool _busy = false;
   bool? _notifyOn;
   bool _sendingTest = false;
@@ -33,7 +32,7 @@ class _ProfileTabState extends State<ProfileTab> {
   Future<void> _toggleNotifications(bool on) async {
     setState(() => _notifyOn = on);
     try {
-      await Notifications.instance.setEnabled(on, widget.state.api);
+      await Notifications.instance.setEnabled(on, ref.read(apiProvider));
       if (on && !await Notifications.instance.requestPermission()) {
         _toast('Notifications are blocked. Allow them in Android Settings > Apps > StudentPulse.');
       }
@@ -49,7 +48,7 @@ class _ProfileTabState extends State<ProfileTab> {
         _toast('Notifications are blocked. Allow them in Android Settings > Apps > StudentPulse.');
         return;
       }
-      final feed = await widget.state.api.feed(pageSize: 1);
+      final feed = await ref.read(apiProvider).feed(pageSize: 1);
       if (feed.items.isEmpty) {
         _toast('Nothing in your feed yet to use as a sample.');
         return;
@@ -70,12 +69,12 @@ class _ProfileTabState extends State<ProfileTab> {
   }
 
   Future<void> _editInterests() async {
-    final user = widget.state.user;
+    final user = ref.read(sessionProvider).user;
     if (user == null) return;
     setState(() => _busy = true);
     Taxonomy taxonomy;
     try {
-      taxonomy = await widget.state.api.taxonomy();
+      taxonomy = await ref.read(apiProvider).taxonomy();
     } on ApiException catch (e) {
       _toast(e.message);
       if (mounted) setState(() => _busy = false);
@@ -84,24 +83,24 @@ class _ProfileTabState extends State<ProfileTab> {
     if (!mounted) return;
     setState(() => _busy = false);
 
-    final picked = await Navigator.of(context)
-        .push<({List<String> domains, List<String> categories})>(
-      MaterialPageRoute(
-        builder: (_) => InterestsScreen(
-          taxonomy: taxonomy,
-          initialDomains: user.domains,
-          initialCategories: user.categories,
-          actionLabel: 'Save interests',
-          title: 'Edit interests',
-          subtitle:
-              'Your feed re-ranks immediately after you save. Nothing is deleted.',
-        ),
+    final picked = await context.push<InterestsResult>(
+      '/interests',
+      extra: InterestsArgs(
+        taxonomy: taxonomy,
+        initialDomains: user.domains,
+        initialCategories: user.categories,
+        actionLabel: 'Save interests',
+        title: 'Edit interests',
+        subtitle:
+            'Your feed re-ranks immediately after you save. Nothing is deleted.',
+        domainLimit: user.domainLimit,
+        canUpgrade: true,
       ),
     );
     if (picked == null) return;
 
     try {
-      await widget.state.updateInterests(
+      await ref.read(sessionProvider.notifier).updateInterests(
         domains: picked.domains,
         categories: picked.categories,
       );
@@ -130,7 +129,96 @@ class _ProfileTabState extends State<ProfileTab> {
         ],
       ),
     );
-    if (confirmed == true) await widget.state.signOut();
+    if (confirmed == true) await ref.read(sessionProvider.notifier).signOut();
+  }
+
+  Future<void> _confirmSignOutEverywhere() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Sign out everywhere?'),
+        content: const Text(
+            'Every phone signed in to your account, including this one, will be signed out. '
+            'Use this if you lost a phone or think someone else has your password.',
+            style: TextStyle(height: 1.5)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Sign out everywhere')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(sessionProvider.notifier).signOutEverywhere();
+    } on ApiException catch (e) {
+      _toast(e.message);
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _changePassword() async {
+    final current = TextEditingController();
+    final next = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Change password'),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: current,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Current password'),
+                validator: (v) =>
+                    (v ?? '').isEmpty ? 'Enter your current password' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: next,
+                obscureText: true,
+                decoration: const InputDecoration(
+                    labelText: 'New password', helperText: 'At least 8 characters'),
+                validator: (v) =>
+                    (v ?? '').length < 8 ? 'Use at least 8 characters' : null,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) Navigator.pop(context, true);
+            },
+            child: const Text('Change'),
+          ),
+        ],
+      ),
+    );
+    final currentText = current.text;
+    final nextText = next.text;
+    current.dispose();
+    next.dispose();
+    if (confirmed != true) return;
+    try {
+      await ref.read(sessionProvider.notifier).changePassword(currentText, nextText);
+      _toast('Password changed. Your other devices were signed out.');
+    } on ApiException catch (e) {
+      _toast(e.message);
+    }
   }
 
   /// Account deletion is permanent, so it asks twice and says exactly what
@@ -143,7 +231,8 @@ class _ProfileTabState extends State<ProfileTab> {
         title: const Text('Delete your account?'),
         content: const Text(
           'This removes your account, your saved items, your read history and '
-          'your notification tokens from the server.\n\n'
+          'your notification tokens from the server, and cancels any '
+          'subscription so you are not charged again.\n\n'
           'It happens immediately and cannot be undone.',
           style: TextStyle(height: 1.5),
         ),
@@ -163,7 +252,7 @@ class _ProfileTabState extends State<ProfileTab> {
 
     setState(() => _busy = true);
     try {
-      await widget.state.deleteAccount();
+      await ref.read(sessionProvider.notifier).deleteAccount();
     } on ApiException catch (e) {
       _toast(e.message);
       if (mounted) setState(() => _busy = false);
@@ -172,7 +261,8 @@ class _ProfileTabState extends State<ProfileTab> {
 
   @override
   Widget build(BuildContext context) {
-    final user = widget.state.user;
+    final user = ref.watch(sessionProvider.select((s) => s.user));
+    final baseUrl = ref.watch(sessionProvider.select((s) => s.baseUrl));
     if (user == null) return const LoadingView();
 
     return Scaffold(
@@ -205,12 +295,36 @@ class _ProfileTabState extends State<ProfileTab> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      user.displayName,
-                      style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            user.displayName,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (user.isPremium) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: AppColors.success.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text('PREMIUM',
+                                style: TextStyle(
+                                    color: AppColors.success,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.6)),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 3),
                     Text(user.email,
@@ -317,16 +431,32 @@ class _ProfileTabState extends State<ProfileTab> {
             onTap: _sendingTest ? null : _sendTest,
           ),
           const SizedBox(height: 26),
+          const SectionLabel('Account'),
+          _Tile(
+            icon: user.isPremium
+                ? Icons.workspace_premium_rounded
+                : Icons.workspace_premium_outlined,
+            label: user.isPremium ? 'Premium' : 'Upgrade to Premium',
+            trailing: user.isPremium ? 'active' : null,
+            onTap: () => context.push('/premium'),
+          ),
+          _Tile(
+            icon: Icons.password_rounded,
+            label: 'Change password',
+            onTap: _busy ? null : _changePassword,
+          ),
+          _Tile(
+            icon: Icons.devices_other_rounded,
+            label: 'Sign out on all devices',
+            onTap: _busy ? null : _confirmSignOutEverywhere,
+          ),
+          const SizedBox(height: 26),
           const SectionLabel('App'),
           _Tile(
             icon: Icons.dns_outlined,
             label: 'Server settings',
-            trailing: widget.state.baseUrl,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => SettingsScreen(state: widget.state),
-              ),
-            ),
+            trailing: baseUrl,
+            onTap: () => context.push('/settings'),
           ),
           _Tile(
             icon: Icons.logout_rounded,
