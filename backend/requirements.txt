@@ -10,8 +10,9 @@ alembic>=1.13
 psycopg[binary]>=3.2
 
 # --- collecting and reading sources ---
+# (Every current source is an API or an RSS/Atom feed. Add beautifulsoup4 or
+# Scrapy only when you add a site that offers neither, after checking its terms.)
 feedparser>=6.0
-beautifulsoup4>=4.12
 
 # --- instant push (Firebase). Optional: the server runs without a key ---
 google-auth>=2.30
