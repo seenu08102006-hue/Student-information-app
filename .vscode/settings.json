@@ -1,0 +1,29 @@
+{
+  // Backend: use the project's own virtual environment (created by Setup).
+  "python.defaultInterpreterPath": "${workspaceFolder}\backend\.venv\Scripts\python.exe",
+  "python.testing.pytestEnabled": true,
+  "python.testing.unittestEnabled": false,
+  "python.testing.cwd": "${workspaceFolder}/backend",
+  "python.testing.pytestArgs": ["tests", "-p", "no:cacheprovider"],
+  "python.analysis.extraPaths": ["${workspaceFolder}/backend"],
+  "python.terminal.activateEnvironment": true,
+
+  // Mobile app lives in a sub-folder.
+  "dart.projectSearchDepth": 2,
+  "dart.flutterSdkPath": null,
+
+  "editor.formatOnSave": true,
+  "[dart]": { "editor.defaultFormatter": "Dart-Code.dart-code", "editor.rulers": [80] },
+  "[python]": { "editor.rulers": [100] },
+  "files.eol": "\n",
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.dart_tool": true
+  },
+  "search.exclude": {
+    "**/.venv": true,
+    "**/build": true,
+    "**/.dart_tool": true,
+    "**/data": true
+  }
+}

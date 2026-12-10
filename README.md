@@ -148,6 +148,20 @@ Student-information-app/
 └── docs/                        Flowcharts
 ```
 
+## Work on it in VS Code
+
+1. **File → Open Folder…** and choose this folder (the one containing `backend`
+   and `mobile_app`). Accept the prompt to install the recommended extensions
+   (Python, Dart, Flutter).
+2. First time only: **Terminal → Run Task… → Setup: install everything**
+   (runs `setup.ps1`: creates `backend/.venv`, installs packages, runs `flutter pub get`,
+   then runs the backend tests).
+3. **Terminal → Run Task…** now lists the daily jobs: run the server, run the
+   backend or app tests, build the APK, create an owner account.
+4. **F5** offers: debug the backend, or run the app on an emulator or a phone.
+
+`.vscode/` holds these settings, tasks and launch configurations.
+
 ## Run it on your PC
 
 **1. Start the backend**

@@ -1,0 +1,72 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Setup: install everything (first time)",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File ${workspaceFolder}\setup.ps1",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Backend: run server (phone can reach it)",
+      "type": "shell",
+      "command": "${workspaceFolder}\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000",
+      "options": { "cwd": "${workspaceFolder}\backend" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Backend: run tests",
+      "type": "shell",
+      "command": "${workspaceFolder}\backend\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider",
+      "options": { "cwd": "${workspaceFolder}\backend" },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Backend: create owner (admin) account",
+      "type": "shell",
+      "command": "${workspaceFolder}\backend\.venv\Scripts\python.exe -m app.cli create-owner ${input:ownerEmail}",
+      "options": { "cwd": "${workspaceFolder}\backend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Mobile: analyze",
+      "type": "shell",
+      "command": "flutter analyze",
+      "options": { "cwd": "${workspaceFolder}\mobile_app" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Mobile: run tests",
+      "type": "shell",
+      "command": "flutter test --exclude-tags=live",
+      "options": { "cwd": "${workspaceFolder}\mobile_app" },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Mobile: build APK",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File build_apk.ps1 -Server ${input:serverAddress}",
+      "options": { "cwd": "${workspaceFolder}\mobile_app" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "serverAddress",
+      "type": "promptString",
+      "description": "Address the app should use by default (change later in the app's Server settings)",
+      "default": "http://10.0.2.2:8000"
+    },
+    {
+      "id": "ownerEmail",
+      "type": "promptString",
+      "description": "Email for the owner (admin) account. The password is asked in the terminal, hidden."
+    }
+  ]
+}
