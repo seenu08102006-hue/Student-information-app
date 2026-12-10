@@ -38,3 +38,6 @@ secrets/
 backups/
 *.sql.gz
 .pytest_cache/
+
+# Kotlin compiler cache created by Android builds
+.kotlin/
