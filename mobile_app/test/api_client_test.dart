@@ -65,13 +65,13 @@ final _me = {
   'domain_limit': 3,
 };
 
-(ApiClient, FakeSupabase, List<String>) _client({String? token}) {
+(ApiClient, FakeSupabase, List<String>) _client({String? token, String key = _key}) {
   final fake = FakeSupabase();
   final dio = Dio(BaseOptions(baseUrl: _url, validateStatus: (_) => true));
   dio.httpClientAdapter = fake;
   final saved = <String>[];
   final api = ApiClient(
-      baseUrl: _url, anonKey: _key, token: token, dio: dio, onSessionChanged: saved.add);
+      baseUrl: _url, anonKey: key, token: token, dio: dio, onSessionChanged: saved.add);
   return (api, fake, saved);
 }
 
@@ -107,7 +107,8 @@ void main() {
       expect(session.accessToken, 'acc1');
       expect(fake.requests.first.queryParameters, {'grant_type': 'password'});
       expect(fake.requests.first.headers['apikey'], _key);
-      expect(fake.requests.first.headers['Authorization'], 'Bearer $_key');
+      // A publishable key is not a token: it must not be sent as one.
+      expect(fake.requests.first.headers.containsKey('Authorization'), isFalse);
 
       final user = await api.me();
       expect(user.id, _me['id']);
@@ -140,7 +141,7 @@ void main() {
       });
       final taxonomy = await api.taxonomy();
       expect(taxonomy.domains.single.key, 'ai');
-      expect(fake.requests.single.headers['Authorization'], 'Bearer $_key');
+      expect(fake.requests.single.headers.containsKey('Authorization'), isFalse);
     });
 
     test('signed-out data calls fail as an auth error without a request', () async {
@@ -328,5 +329,18 @@ void main() {
     final plans = await api.plans();
     expect(plans.paymentsEnabled, isFalse);
     await expectLater(api.startCheckout('monthly'), throwsA(isA<ApiException>()));
+  });
+
+  group('keys', () {
+    test('a legacy JWT anon key is still sent as the signed-out bearer', () async {
+      const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.sig';
+      final (api, fake, _) = _client(key: jwt);
+      fake.on('/rest/v1/rpc/sp_taxonomy', 200, {
+        'free_domain_limit': 3, 'domains': [], 'categories': [],
+      });
+      await api.taxonomy();
+      expect(fake.requests.single.headers['apikey'], jwt);
+      expect(fake.requests.single.headers['Authorization'], 'Bearer $jwt');
+    });
   });
 }

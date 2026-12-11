@@ -90,6 +90,9 @@ class ApiClient {
   static const defaultBaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const defaultAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
+  /// Legacy anon keys are JWTs (three dot-separated parts starting "eyJ").
+  bool get _anonKeyIsJwt => anonKey.startsWith('eyJ') && anonKey.split('.').length == 3;
+
   static bool get isConfigured =>
       defaultBaseUrl.isNotEmpty && defaultAnonKey.isNotEmpty;
 
@@ -131,7 +134,11 @@ class ApiClient {
         queryParameters: params.isEmpty ? null : params,
         options: Options(method: method, headers: {
           'apikey': anonKey,
-          'Authorization': 'Bearer ${bearer ?? anonKey}',
+          // A student's login when signed in. Signed out, only the old JWT
+          // anon keys may also go here; the new sb_publishable_ keys are not
+          // tokens and must travel in `apikey` alone.
+          if (bearer != null || _anonKeyIsJwt)
+            'Authorization': 'Bearer ${bearer ?? anonKey}',
           'Accept': 'application/json',
           'Content-Type': 'application/json',
         }),
