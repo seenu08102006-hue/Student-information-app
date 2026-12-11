@@ -47,18 +47,16 @@ Be sceptical of any project that doesn't tell you this. Here it is.
 | Notifications: 15-minute background check (seen working on an Android 14 emulator), Firebase push planning and sending, premium deadline reminders | 6 push tests (sending is faked); emulator |
 | Owner-only admin portal at `/admin` with audit log | 19 tests; signed in and viewed in a browser |
 | Subscription logic: signatures, duplicate-webhook protection, grace period, cancel-at-period-end, refunds | 19 tests, **against a fake payment provider** |
-| Alembic migrations | Run on SQLite; checked against PostgreSQL by CI (see below) |
+| PostgreSQL | All 148 backend tests, the Supabase schema tests included, pass on a real PostgreSQL 16.2 (`backend/tests/run_on_postgres.py`). Migrations: upgrade, `alembic check`, downgrade and upgrade again all clean. This is plain PostgreSQL with a stand-in for Supabase's auth schema, not a real Supabase project |
+| Alembic migrations | Run on SQLite and PostgreSQL 16.2 |
 | Android app on Flutter, Material 3, Riverpod, Dio, GoRouter, secure token storage | 47 tests, analyzer clean, emulator |
 
 ### Written, but never run in this project's development
 
-- **PostgreSQL.** Every test passed on SQLite. The tests are built to run on
-  PostgreSQL too (`TEST_DATABASE_URL`), and the GitHub Actions workflow does so,
-  but nobody has seen them pass there yet. Treat the first CI run as the
-  real test.
 - **Docker Compose and the Dockerfile.** Valid YAML, never built (Docker was not
   available on the development PC).
-- **GitHub Actions workflows.** Valid YAML, never run.
+- **GitHub Actions workflows.** Valid YAML, never seen running (the repository
+  is private; open its **Actions** tab to see the results).
 - **Razorpay.** The code follows Razorpay's documented API, but it has only
   been exercised against fakes. No real payment has ever gone through it. Use
   Razorpay's **test mode** first.

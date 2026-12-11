@@ -108,8 +108,10 @@ The script refuses the secret key. The APK lands in `dist\StudentPulse.apk`.
 ## Checking it
 
 - Backend tests, including `test_supabase_schema.py` (security, feed, privacy) on a
-  local PostgreSQL:
-  `SUPABASE_TEST_PG_URL=postgresql://postgres@127.0.0.1:5432/postgres python -m pytest tests`
+  throwaway PostgreSQL (nothing to install; see the top of the file):
+  `python testsun_on_postgres.py`. Or point `SUPABASE_TEST_PG_URL` at your own server.
+  These use a stand-in for Supabase's `auth` schema, so they prove the SQL and its
+  permissions, not Supabase itself.
 - The app against the real project, using a confirmed test account:
   `flutter test test/api_integration_test.dart --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=... --dart-define=SP_IT_EMAIL=... --dart-define=SP_IT_PASSWORD=...`
 
