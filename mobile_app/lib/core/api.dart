@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 
+import 'brand.dart';
 import 'models.dart';
 
 /// A Supabase login: a short-lived access token (about an hour) plus the
@@ -241,7 +242,7 @@ class ApiClient {
     'validation_failed': 'Check the email address and password.',
     // A database function the app needs is missing: the project's database
     // has not been set up yet (or is older than this app).
-    'PGRST202': 'StudentPulse is not ready yet: its database is still being set up. '
+    'PGRST202': '$appName is not ready yet: its database is still being set up. '
         'Try again in a few minutes.',
   };
 

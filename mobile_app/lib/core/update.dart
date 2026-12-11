@@ -4,12 +4,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'brand.dart';
+
 /// Where the newest release describes itself. Every push to `main` that
 /// changes the app makes GitHub Actions build a signed APK and publish it as
 /// the latest GitHub Release, with this small file beside it:
 ///
 ///     {"version": "1.1.0", "build": 107,
-///      "apk": "https://github.com/.../StudentPulse.apk", "notes": "..."}
+///      "apk": "https://github.com/.../StudentSphere.apk", "notes": "..."}
 ///
 /// Override with --dart-define=UPDATE_MANIFEST_URL=... (empty turns the
 /// check off).
@@ -33,7 +35,7 @@ class AppUpdate {
   final Uri apk;
   final String notes;
 
-  String get label => 'StudentPulse $version (build $build)';
+  String get label => '$appName $version (build $build)';
 }
 
 /// Reads a manifest and returns the update it offers, or null when it is not

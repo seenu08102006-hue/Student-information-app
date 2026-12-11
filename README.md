@@ -1,4 +1,4 @@
-# StudentPulse
+# StudentSphere
 
 **Never miss an opportunity.** A live feed of hackathons, coding contests,
 research papers and tech news, ranked for each student by what they study. A
@@ -183,7 +183,7 @@ within a minute. The database is created and upgraded automatically.
 
 If it fails with `DLL load failed ... The filename or extension is too long`,
 the folder path is too long for Windows. Move the project to something short
-like `D:\StudentPulse`.
+like `D:\StudentSphere`.
 
 **2. Become the owner**
 
@@ -208,7 +208,7 @@ cd backend
 
 **3. Install the app**
 
-Download `StudentPulse.apk` from this repository's **Releases** page (or build
+Download `StudentSphere.apk` from this repository's **Releases** page (or build
 it, below), copy it to your phone and open it. Android asks you to allow
 installs from that source once. The APK isn't stored in the code itself: at
 50 MB it would make every download of the project slow.
@@ -437,9 +437,9 @@ powershell -ExecutionPolicy Bypass -File build_apk.ps1 `
     -SupabaseUrl https://<ref>.supabase.co -SupabaseAnonKey <anon key>
 ```
 
-The APK is copied to `dist\StudentPulse.apk` (not uploaded to GitHub). If the
+The APK is copied to `dist\StudentSphere.apk` (not uploaded to GitHub). If the
 build fails with "Could not write file" or "Font subsetting failed", the folder
-path is too long: move the project somewhere short, like `D:\StudentPulse`.
+path is too long: move the project somewhere short, like `D:\StudentSphere`.
 
 ## Ship an app update
 

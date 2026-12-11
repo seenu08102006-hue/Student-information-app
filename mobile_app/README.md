@@ -1,4 +1,4 @@
-# StudentPulse Android app
+# StudentSphere Android app
 
 Flutter app for students: sign up, pick interests, and get a ranked feed of
 hackathons, contests, papers and news, with notifications for new matches.

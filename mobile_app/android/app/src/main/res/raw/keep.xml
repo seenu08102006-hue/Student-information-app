@@ -4,4 +4,4 @@
      cannot see it is used and deletes it; notifications then fail with
      "invalid_icon". This file tells it to keep the icon. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/ic_notification,@drawable/ic_launcher_foreground" />
+    tools:keep="@drawable/ic_notification,@drawable/ic_launcher_foreground,@drawable/ic_launcher_monochrome" />

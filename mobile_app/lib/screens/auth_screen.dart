@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/brand.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../ui/theme.dart';
+import '../ui/widgets.dart';
 import 'code_dialog.dart';
 import 'interests_screen.dart';
 
@@ -221,29 +223,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: AppColors.accent,
-                            borderRadius: BorderRadius.circular(13),
-                          ),
-                          child: const Icon(Icons.graphic_eq_rounded,
-                              color: Colors.white, size: 24),
-                        ),
+                        const AppLogo(size: 50),
                         const SizedBox(width: 13),
                         const Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text('StudentPulse',
+                            Text(appName,
                                 style: TextStyle(
                                   color: AppColors.textPrimary,
                                   fontSize: 23,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: -0.5,
                                 )),
-                            Text('Opportunities, the moment they open',
+                            Text('Your all-in-one student opportunity hub',
                                 style: TextStyle(
                                     color: AppColors.textMuted, fontSize: 12.5)),
                           ],

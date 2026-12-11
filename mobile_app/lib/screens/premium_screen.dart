@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/brand.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../ui/theme.dart';
@@ -10,7 +11,7 @@ import '../ui/widgets.dart';
 /// Plans and subscription management.
 ///
 /// Payment happens on the payment provider's own page. Premium switches on
-/// only after the provider confirms the payment to StudentPulse's server;
+/// only after the provider confirms the payment to the StudentSphere server;
 /// nothing this app reports can unlock it. That is why there is a "Check
 /// again" step instead of an instant success screen.
 class PremiumScreen extends ConsumerStatefulWidget {
@@ -153,7 +154,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
     final status = _status;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('StudentPulse Premium')),
+      appBar: AppBar(title: const Text('$appName Premium')),
       body: catalog == null || status == null
           ? (_error != null
               ? StateMessage(

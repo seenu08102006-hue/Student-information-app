@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/brand.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../ui/theme.dart';
@@ -299,7 +300,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
         ),
         const SizedBox(height: 16),
         const Text(
-          'StudentPulse collects announcements automatically from public '
+          '$appName collects announcements automatically from public '
           'sources. Always confirm dates, eligibility and fees on the '
           "organiser's own page before you apply.",
           style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.5),

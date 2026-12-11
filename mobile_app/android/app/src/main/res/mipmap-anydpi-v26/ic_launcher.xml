@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Adaptive launcher icon for Android 8+. The launcher applies its own mask
-     (circle, squircle, rounded square), so this stays crisp on every phone. -->
+<!-- Adaptive launcher icon for Android 8+: the StudentSphere emblem on white.
+     The launcher applies its own mask (circle, squircle, rounded square); the
+     emblem sits inside the 66dp safe zone, so no mask clips it. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/sp_accent" />
+    <background android:drawable="@color/sp_icon_bg" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
-    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>

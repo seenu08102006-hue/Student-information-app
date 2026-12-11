@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/brand.dart';
 import '../core/models.dart';
 import '../core/notifications.dart';
 import '../core/providers.dart';
@@ -37,7 +38,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     try {
       await Notifications.instance.setEnabled(on, ref.read(apiProvider));
       if (on && !await Notifications.instance.requestPermission()) {
-        _toast('Notifications are blocked. Allow them in Android Settings > Apps > StudentPulse.');
+        _toast('Notifications are blocked. Allow them in Android Settings > Apps > $appName.');
       }
     } catch (e) {
       _toast('Could not change notifications: $e');
@@ -48,7 +49,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     setState(() => _sendingTest = true);
     try {
       if (!await Notifications.instance.requestPermission()) {
-        _toast('Notifications are blocked. Allow them in Android Settings > Apps > StudentPulse.');
+        _toast('Notifications are blocked. Allow them in Android Settings > Apps > $appName.');
         return;
       }
       final feed = await ref.read(apiProvider).feed(pageSize: 1);
@@ -492,8 +493,8 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
             child: Text(
               switch (ref.watch(installedBuildProvider).value) {
                 final int build when build > 0 =>
-                  'StudentPulse $appVersion (build $build)',
-                _ => 'StudentPulse $appVersion',
+                  '$appName $appVersion (build $build)',
+                _ => '$appName $appVersion',
               },
               style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
             ),

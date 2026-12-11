@@ -1,4 +1,4 @@
-# StudentPulse on Supabase (no server of your own)
+# StudentSphere on Supabase (no server of your own)
 
 ```
 GitHub Actions (hourly)  ──collect-once──▶  Supabase PostgreSQL  ◀──HTTPS──  Android app
@@ -40,7 +40,7 @@ Authentication → Emails → SMTP Settings → enable custom SMTP:
 | Username | your Gmail address | your Brevo SMTP login |
 | Password | the 16-letter app password | your Brevo SMTP key |
 | Sender email | your Gmail address | a sender verified in Brevo |
-| Sender name | `StudentPulse` | `StudentPulse` |
+| Sender name | `StudentSphere` | `StudentSphere` |
 
 Then Authentication → Rate Limits: set emails per hour to what your sender allows.
 Gmail allows about 500 a day.
@@ -49,16 +49,16 @@ Gmail allows about 500 a day.
 
 Authentication → Emails → Templates.
 
-**Confirm signup**, subject `Your StudentPulse code`:
+**Confirm signup**, subject `Your StudentSphere code`:
 
 ```html
-<h2>Welcome to StudentPulse</h2>
+<h2>Welcome to StudentSphere</h2>
 <p>Your verification code is:</p>
 <p style="font-size:28px;font-weight:bold;letter-spacing:4px">{{ .Token }}</p>
 <p>If you did not sign up, ignore this email.</p>
 ```
 
-**Reset password**, subject `Reset your StudentPulse password`:
+**Reset password**, subject `Reset your StudentSphere password`:
 
 ```html
 <h2>Reset your password</h2>
@@ -104,7 +104,7 @@ powershell -ExecutionPolicy Bypass -File build_apk.ps1 `
     -SupabaseUrl https://<ref>.supabase.co -SupabaseAnonKey <anon key>
 ```
 
-The script refuses the secret key. The APK lands in `dist\StudentPulse.apk`.
+The script refuses the secret key. The APK lands in `dist\StudentSphere.apk`.
 
 ## Checking it
 

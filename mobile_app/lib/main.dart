@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/brand.dart';
 import 'core/notifications.dart';
 import 'core/providers.dart';
 import 'router.dart';
@@ -35,19 +36,19 @@ Future<void> main() async {
 
   runApp(UncontrolledProviderScope(
     container: container,
-    child: const StudentPulseApp(),
+    child: const StudentSphereApp(),
   ));
   await session.bootstrap();
   if (launchedFrom != null) session.openFromNotification(launchedFrom);
 }
 
-class StudentPulseApp extends ConsumerWidget {
-  const StudentPulseApp({super.key});
+class StudentSphereApp extends ConsumerWidget {
+  const StudentSphereApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp.router(
-      title: 'StudentPulse',
+      title: appName,
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       routerConfig: ref.watch(routerProvider),

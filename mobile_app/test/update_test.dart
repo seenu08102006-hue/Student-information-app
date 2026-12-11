@@ -3,7 +3,7 @@ import 'package:studentpulse/core/update.dart';
 
 void main() {
   const apk =
-      'https://github.com/seenu08102006-hue/Student-information-app/releases/download/app-build-107/StudentPulse.apk';
+      'https://github.com/seenu08102006-hue/Student-information-app/releases/download/app-build-107/StudentSphere.apk';
 
   test('a newer build is offered with its details', () {
     final update = parseUpdateManifest(
@@ -15,7 +15,7 @@ void main() {
     expect(update.build, 107);
     expect(update.apk.toString(), apk);
     expect(update.notes, 'Faster feed');
-    expect(update.label, 'StudentPulse 1.2.0 (build 107)');
+    expect(update.label, 'StudentSphere 1.2.0 (build 107)');
   });
 
   test('the same or an older build is not offered', () {

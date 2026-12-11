@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'core/brand.dart';
 import 'core/models.dart';
 import 'core/providers.dart';
 import 'screens/auth_screen.dart';
@@ -13,6 +14,7 @@ import 'screens/premium_screen.dart';
 import 'screens/profile_tab.dart';
 import 'screens/settings_screen.dart';
 import 'ui/theme.dart';
+import 'ui/widgets.dart';
 
 /// Screens reachable without an account.
 const _publicPaths = {'/login', '/settings', '/interests'};
@@ -109,19 +111,10 @@ class SplashScreen extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 68,
-              height: 68,
-              decoration: BoxDecoration(
-                color: AppColors.accent,
-                borderRadius: BorderRadius.circular(19),
-              ),
-              child: const Icon(Icons.graphic_eq_rounded,
-                  color: Colors.white, size: 34),
-            ),
+            const AppLogo(size: 76),
             const SizedBox(height: 18),
             const Text(
-              'StudentPulse',
+              appName,
               style: TextStyle(
                 color: AppColors.textPrimary,
                 fontSize: 22,
@@ -130,7 +123,7 @@ class SplashScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            const Text('Never miss an opportunity.',
+            const Text(appTagline,
                 style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
             const SizedBox(height: 28),
             const SizedBox(

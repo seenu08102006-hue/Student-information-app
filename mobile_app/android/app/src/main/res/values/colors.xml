@@ -3,4 +3,6 @@
     <!-- Match AppColors.bg and AppColors.accent in lib/theme.dart -->
     <color name="sp_bg">#0B0D10</color>
     <color name="sp_accent">#6C8CFF</color>
+    <!-- Behind the StudentSphere emblem in the launcher icon and the splash -->
+    <color name="sp_icon_bg">#FFFFFF</color>
 </resources>

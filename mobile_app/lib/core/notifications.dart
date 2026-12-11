@@ -7,6 +7,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'api.dart';
+import 'brand.dart';
 import 'models.dart';
 import 'storage.dart';
 
@@ -157,7 +158,7 @@ class Notifications {
         FirebaseMessaging.onMessage.listen((message) {
           final n = message.notification;
           if (n == null) return;
-          _show(n.title ?? 'StudentPulse', n.body ?? '', _payloadFrom(message.data));
+          _show(n.title ?? appName, n.body ?? '', _payloadFrom(message.data));
         });
         FirebaseMessaging.onMessageOpenedApp
             .listen((message) => onOpen(_payloadFrom(message.data)));

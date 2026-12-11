@@ -1,4 +1,4 @@
-# Build the StudentPulse APK for your Supabase project.
+# Build the StudentSphere APK for your Supabase project.
 #
 #   powershell -ExecutionPolicy Bypass -File build_apk.ps1 `
 #       -SupabaseUrl https://<project-ref>.supabase.co `
@@ -66,7 +66,7 @@ if ($FirebaseConfig) {
 $deepest = Join-Path $PSScriptRoot "build\app\intermediates\flutter\release\flutter_assets\shaders\stretch_effect.frag"
 if ($deepest.Length -gt 250) {
     throw "This folder's path is too long for a Windows Flutter build ($($deepest.Length) chars). " +
-          "Move the project somewhere short, like D:\StudentPulse, and run this again."
+          "Move the project somewhere short, like D:\StudentSphere, and run this again."
 }
 
 Write-Host "Supabase project: $SupabaseUrl"
@@ -75,6 +75,6 @@ if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 
 $dist = Join-Path $PSScriptRoot "..\dist"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-Copy-Item "build\app\outputs\flutter-apk\app-release.apk" (Join-Path $dist "StudentPulse.apk") -Force
+Copy-Item "build\app\outputs\flutter-apk\app-release.apk" (Join-Path $dist "StudentSphere.apk") -Force
 Write-Host ""
-Write-Host "Done: dist\StudentPulse.apk" -ForegroundColor Green
+Write-Host "Done: dist\StudentSphere.apk" -ForegroundColor Green

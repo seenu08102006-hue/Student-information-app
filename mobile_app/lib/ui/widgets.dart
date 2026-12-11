@@ -454,3 +454,29 @@ class SectionLabel extends StatelessWidget {
         ),
       );
 }
+
+/// The StudentSphere emblem on a white tile. The emblem is navy and purple,
+/// which would disappear on the app's dark background without the tile.
+class AppLogo extends StatelessWidget {
+  const AppLogo({super.key, this.size = 48});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(size * 0.1),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(size * 0.28),
+      ),
+      child: Image.asset(
+        'assets/logo.png',
+        filterQuality: FilterQuality.medium,
+        semanticLabel: 'StudentSphere logo',
+      ),
+    );
+  }
+}

@@ -126,7 +126,7 @@ jobs:
             echo "Instant push: off (Firebase variables not set)"
           fi
           flutter build apk --release --build-number="$BUILD" $DEFINES
-          cp build/app/outputs/flutter-apk/app-release.apk StudentPulse.apk
+          cp build/app/outputs/flutter-apk/app-release.apk StudentSphere.apk
 
       - name: Publish the release
         env:
@@ -142,12 +142,12 @@ jobs:
           json.dump({
               "version": os.environ["VERSION"],
               "build": int(os.environ["BUILD"]),
-              "apk": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/StudentPulse.apk",
+              "apk": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/StudentSphere.apk",
               "notes": os.popen("git log -1 --format=%s").read().strip()[:300],
           }, open("version.json", "w"))
           EOF
           cat version.json
-          gh release create "$TAG" StudentPulse.apk version.json \
+          gh release create "$TAG" StudentSphere.apk version.json \
             --target "$GITHUB_SHA" --latest \
-            --title "StudentPulse $VERSION (build $BUILD)" \
+            --title "StudentSphere $VERSION (build $BUILD)" \
             --notes "$NOTES"

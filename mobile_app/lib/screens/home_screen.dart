@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/brand.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/update.dart';
@@ -168,7 +169,7 @@ class _FeedTabState extends ConsumerState<FeedTab> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
-              user == null ? 'StudentPulse' : 'Hi, ${user.displayName}',
+              user == null ? appName : 'Hi, ${user.displayName}',
               style: const TextStyle(
                   fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.4),
             ),
