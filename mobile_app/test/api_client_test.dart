@@ -343,4 +343,18 @@ void main() {
       expect(fake.requests.single.headers['Authorization'], 'Bearer $jwt');
     });
   });
+
+  group('setup', () {
+    test('a database without the app functions says it is being set up', () async {
+      final (api, fake, _) = _client();
+      fake.on('/rest/v1/rpc/sp_taxonomy', 404, {
+        'code': 'PGRST202',
+        'message': 'Could not find the function public.sp_taxonomy',
+      });
+      await expectLater(
+          api.taxonomy(),
+          throwsA(isA<ApiException>()
+              .having((e) => e.message, 'message', contains('being set up'))));
+    });
+  });
 }

@@ -239,7 +239,10 @@ class ApiClient {
     'user_banned': 'This account has been disabled.',
     'email_address_invalid': 'Enter a valid email address.',
     'validation_failed': 'Check the email address and password.',
-    'PGRST202': 'The app and the server are out of step. Update the app.',
+    // A database function the app needs is missing: the project's database
+    // has not been set up yet (or is older than this app).
+    'PGRST202': 'StudentPulse is not ready yet: its database is still being set up. '
+        'Try again in a few minutes.',
   };
 
   static String _friendly(DioException e) {
