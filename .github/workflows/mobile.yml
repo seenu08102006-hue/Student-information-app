@@ -40,9 +40,11 @@ jobs:
       contents: write # to attach the APK to a release
     env:
       # Set under Settings > Secrets and variables > Actions > Variables.
-      # "Variables" (not secrets): the server address is not secret, it ships
-      # inside the APK. Falls back to the emulator address if unset.
-      STUDENTPULSE_API: ${{ vars.STUDENTPULSE_API || 'http://10.0.2.2:8000' }}
+      # "Variables" (not secrets): the Supabase project URL and anon key are
+      # public by design and ship inside the APK. Never put the service_role
+      # key here.
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -88,7 +90,11 @@ jobs:
           FB_APP: ${{ vars.FIREBASE_APP_ID }}
           FB_KEY: ${{ vars.FIREBASE_API_KEY }}
         run: |
-          DEFINES="--dart-define=STUDENTPULSE_API=$STUDENTPULSE_API"
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Set the SUPABASE_URL and SUPABASE_ANON_KEY repository variables."
+            exit 1
+          fi
+          DEFINES="--dart-define=SUPABASE_URL=$SUPABASE_URL --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
           if [ -n "$FB_PROJECT" ] && [ -n "$FB_SENDER" ] && [ -n "$FB_APP" ] && [ -n "$FB_KEY" ]; then
             DEFINES="$DEFINES --dart-define=FIREBASE_PROJECT_ID=$FB_PROJECT --dart-define=FIREBASE_SENDER_ID=$FB_SENDER --dart-define=FIREBASE_APP_ID=$FB_APP --dart-define=FIREBASE_API_KEY=$FB_KEY"
             echo "Instant push: ON"
@@ -114,5 +120,5 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --title "StudentPulse $GITHUB_REF_NAME" \
-                 --notes "Android APK. Install it, then set your server address under Server settings on the sign-in screen."
+                 --notes "Android APK. Install it and create an account."
           gh release upload "$GITHUB_REF_NAME" mobile_app/StudentPulse.apk --clobber

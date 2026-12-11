@@ -20,5 +20,5 @@ See the main [README](../README.md) for the full picture.
 ```powershell
 flutter test                                  # run the tests
 flutter analyze                               # check the code
-powershell -ExecutionPolicy Bypass -File build_apk.ps1 -Server http://YOUR-PC-IP:8000
+powershell -ExecutionPolicy Bypass -File build_apk.ps1 -SupabaseUrl https://<ref>.supabase.co -SupabaseAnonKey <anon key>
 ```

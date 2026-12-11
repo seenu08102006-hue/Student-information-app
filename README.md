@@ -21,6 +21,13 @@ student what matches their interests and tells them when something new appears.
         mobile_app/               the Android app (Flutter)
 ```
 
+> **This branch runs without a server of your own.** The Android app talks to
+> **Supabase** directly (accounts, emailed codes, the database), and
+> **GitHub Actions** runs the collectors every hour. The setup steps are in
+> [supabase/README.md](supabase/README.md). The FastAPI server described
+> below still works for self-hosting, but the app in this branch no longer
+> uses it.
+
 ## Status: what is real, what needs you, what is not built
 
 Be sceptical of any project that doesn't tell you this. Here it is.
@@ -252,9 +259,9 @@ One server runs everything: PostgreSQL, the API, and automatic HTTPS.
    docker compose up -d --build
    docker compose exec api python -m app.cli create-owner you@example.com
    ```
-5. **Build the APK for that address.**
-   `build_apk.ps1 -Server https://your-domain`, or set the repository variable
-   `STUDENTPULSE_API` and push a tag (see CI below).
+5. **Build the APK.** The app on this branch talks to Supabase, not to this
+   server (see [supabase/README.md](supabase/README.md)). To self-host, build
+   the app from the `main` branch: `build_apk.ps1 -Server https://your-domain`.
 6. **Back up** the database regularly. A free server can vanish:
    ```bash
    docker compose exec db pg_dump -U studentpulse studentpulse | gzip > backup-$(date +%F).sql.gz
@@ -315,7 +322,7 @@ reminder about saved items whose deadline is within 48 hours (once per item).
 5. Rebuild the app with your settings:
    ```powershell
    cd mobile_app
-   powershell -ExecutionPolicy Bypass -File build_apk.ps1 -Server https://your-domain -FirebaseConfig C:\path\to\google-services.json
+   powershell -ExecutionPolicy Bypass -File build_apk.ps1 -SupabaseUrl https://<ref>.supabase.co -SupabaseAnonKey <anon key> -FirebaseConfig C:\path\to\google-services.json
    ```
 
 If Firebase is misconfigured nothing breaks: the server logs why push is off,
@@ -416,8 +423,9 @@ GitHub Actions (`.github/workflows/`):
   migrations match the models.
 - **Android app**: analyze and test on every push. Push a tag like `v1.0.0`
   (or "Run workflow") to also build the APK and attach it to the release.
-  Optional repository settings: variable `STUDENTPULSE_API` (the server
-  address baked into the APK); variables `FIREBASE_PROJECT_ID`,
+  Required for the APK build: variables `SUPABASE_URL` and
+  `SUPABASE_ANON_KEY` (baked into the APK; public by design). Optional:
+  variables `FIREBASE_PROJECT_ID`,
   `FIREBASE_SENDER_ID`, `FIREBASE_APP_ID`, `FIREBASE_API_KEY` (instant push);
   secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (release signing; otherwise the
@@ -427,7 +435,8 @@ GitHub Actions (`.github/workflows/`):
 
 ```powershell
 cd mobile_app
-powershell -ExecutionPolicy Bypass -File build_apk.ps1 -Server https://your-domain
+powershell -ExecutionPolicy Bypass -File build_apk.ps1 `
+    -SupabaseUrl https://<ref>.supabase.co -SupabaseAnonKey <anon key>
 ```
 
 The APK is copied to `dist\StudentPulse.apk` (not uploaded to GitHub). If the

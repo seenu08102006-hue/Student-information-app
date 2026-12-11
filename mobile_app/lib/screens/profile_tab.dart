@@ -263,7 +263,6 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(sessionProvider.select((s) => s.user));
-    final baseUrl = ref.watch(sessionProvider.select((s) => s.baseUrl));
     if (user == null) return const LoadingView();
 
     return Scaffold(
@@ -454,9 +453,8 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
           const SizedBox(height: 26),
           const SectionLabel('App'),
           _Tile(
-            icon: Icons.dns_outlined,
-            label: 'Server settings',
-            trailing: baseUrl,
+            icon: Icons.wifi_tethering_rounded,
+            label: 'Connection check',
             onTap: () => context.push('/settings'),
           ),
           _Tile(

@@ -1,10 +1,13 @@
 // Data classes mirroring the API's JSON shapes.
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode});
+  ApiException(this.message, {this.statusCode, this.code});
 
   final String message;
   final int? statusCode;
+
+  /// Machine-readable reason from the server, e.g. `email_not_confirmed`.
+  final String? code;
 
   bool get isAuthError => statusCode == 401;
 
@@ -234,7 +237,8 @@ class User {
     this.domainLimit,
   });
 
-  final int id;
+  /// Supabase account id (a UUID).
+  final String id;
   final String email;
   final String name;
   final String institution;
@@ -250,7 +254,7 @@ class User {
   final int? domainLimit;
 
   factory User.fromJson(Map<String, dynamic> json) => User(
-        id: json['id'] as int,
+        id: '${json['id']}',
         email: (json['email'] ?? '') as String,
         name: (json['name'] ?? '') as String,
         institution: (json['institution'] ?? '') as String,

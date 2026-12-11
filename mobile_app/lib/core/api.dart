@@ -1,111 +1,273 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
 
 import 'models.dart';
 
-/// Talks to the StudentPulse backend with Dio.
+/// A Supabase login: a short-lived access token (about an hour) plus the
+/// refresh token that renews it. Stored encrypted as one JSON string.
+class AuthSession {
+  AuthSession({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.expiresAt,
+  });
+
+  final String accessToken;
+  final String refreshToken;
+
+  /// Unix seconds.
+  final int expiresAt;
+
+  factory AuthSession.fromAuthResponse(Map<String, dynamic> json) {
+    final expiresIn = (json['expires_in'] as num?)?.toInt() ?? 3600;
+    return AuthSession(
+      accessToken: json['access_token'] as String,
+      refreshToken: (json['refresh_token'] ?? '') as String,
+      expiresAt: (json['expires_at'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch ~/ 1000 + expiresIn,
+    );
+  }
+
+  String encode() => jsonEncode(
+      {'access': accessToken, 'refresh': refreshToken, 'expires_at': expiresAt});
+
+  /// Null for anything that is not a stored session, including the plain
+  /// tokens of the old StudentPulse server: those students sign in again.
+  static AuthSession? decode(String? raw) {
+    if (raw == null || raw.isEmpty || !raw.startsWith('{')) return null;
+    try {
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      return AuthSession(
+        accessToken: json['access'] as String,
+        refreshToken: (json['refresh'] ?? '') as String,
+        expiresAt: (json['expires_at'] as num).toInt(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Renew a minute early so a request never races the expiry.
+  bool get expiresSoon =>
+      DateTime.now().millisecondsSinceEpoch ~/ 1000 >= expiresAt - 60;
+}
+
+/// What sign-up produced: a session straight away, or a code to confirm first.
+class SignUpResult {
+  SignUpResult({this.session, this.needsCode = false});
+  final AuthSession? session;
+  final bool needsCode;
+}
+
+/// Talks to Supabase: its Auth service for accounts and codes, and the
+/// StudentPulse database functions (supabase/schema.sql) for everything else.
 ///
-/// The base URL is not baked in: students run this against their own server,
-/// and the emulator, a phone on the same Wi-Fi, and a deployed box all need
-/// different addresses. Build-time default, overridable in Settings.
-///
-/// Dio asks for gzip and unpacks it, so the server's compression saves
-/// students' mobile data with no extra code here.
+/// The app holds only the public anon key. What a signed-in student may do
+/// is decided in the database, per student, not here.
 class ApiClient {
-  ApiClient({required String baseUrl, this.token, Dio? dio})
-      : baseUrl = baseUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+  ApiClient({
+    String baseUrl = defaultBaseUrl,
+    String anonKey = defaultAnonKey,
+    this.token,
+    this.onSessionChanged,
+    Dio? dio,
+  })  : baseUrl = baseUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+        anonKey = anonKey.trim(),
+        _session = AuthSession.decode(token),
         _dio = dio ??
             Dio(BaseOptions(
               baseUrl: baseUrl.trim().replaceAll(RegExp(r'/+$'), ''),
               connectTimeout: const Duration(seconds: 15),
               receiveTimeout: const Duration(seconds: 20),
               sendTimeout: const Duration(seconds: 20),
-              headers: {
-                'Accept': 'application/json',
-                if (token != null && token.isNotEmpty)
-                  'Authorization': 'Bearer $token',
-              },
               // Handle every status ourselves so server messages reach the UI.
               validateStatus: (_) => true,
             ));
 
-  static const defaultBaseUrl = String.fromEnvironment(
-    'STUDENTPULSE_API',
-    // 10.0.2.2 is how the Android emulator reaches the host machine.
-    defaultValue: 'http://10.0.2.2:8000',
-  );
+  /// Set at build time: build_apk.ps1 -SupabaseUrl ... -SupabaseAnonKey ...
+  static const defaultBaseUrl = String.fromEnvironment('SUPABASE_URL');
+  static const defaultAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+
+  static bool get isConfigured =>
+      defaultBaseUrl.isNotEmpty && defaultAnonKey.isNotEmpty;
 
   final String baseUrl;
-  final String? token;
-  final Dio _dio;
+  final String anonKey;
 
-  Future<dynamic> _send(
+  /// The stored session (AuthSession.encode()), or null when signed out.
+  final String? token;
+
+  /// Called with the new encoded session whenever it is renewed, so the
+  /// caller can store it. Refresh tokens are single-use.
+  final void Function(String encoded)? onSessionChanged;
+
+  final Dio _dio;
+  AuthSession? _session;
+
+  // --- transport -------------------------------------------------------------
+
+  Future<Response<dynamic>> _raw(
     String method,
     String path, {
     Map<String, dynamic>? query,
     Object? body,
+    String? bearer,
   }) async {
+    if (baseUrl.isEmpty || anonKey.isEmpty) {
+      throw ApiException(
+          'This copy of the app was built without its server details. '
+          'Rebuild it with build_apk.ps1 -SupabaseUrl and -SupabaseAnonKey.');
+    }
     final params = <String, dynamic>{};
     query?.forEach((key, value) {
       if (value != null && '$value'.isNotEmpty) params[key] = value;
     });
-
-    Response<dynamic> response;
     try {
-      response = await _dio.request<dynamic>(
+      return await _dio.request<dynamic>(
         path,
         data: body,
         queryParameters: params.isEmpty ? null : params,
-        options: Options(method: method),
+        options: Options(method: method, headers: {
+          'apikey': anonKey,
+          'Authorization': 'Bearer ${bearer ?? anonKey}',
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        }),
       );
     } on DioException catch (e) {
       throw ApiException(_friendly(e));
     }
+  }
 
+  /// A request as the signed-in student, renewing the session when needed.
+  Future<dynamic> _asUser(String method, String path,
+      {Map<String, dynamic>? query, Object? body}) async {
+    final session = _session;
+    if (session == null) {
+      throw ApiException('Please sign in again.', statusCode: 401);
+    }
+    if (session.expiresSoon) await _refresh();
+    var response = await _raw(method, path,
+        query: query, body: body, bearer: _session!.accessToken);
+    if (response.statusCode == 401 && await _refresh()) {
+      response = await _raw(method, path,
+          query: query, body: body, bearer: _session!.accessToken);
+    }
+    return _unwrap(response);
+  }
+
+  /// A request with only the public key (sign-in, sign-up, codes).
+  Future<dynamic> _asGuest(String method, String path,
+          {Map<String, dynamic>? query, Object? body}) async =>
+      _unwrap(await _raw(method, path, query: query, body: body));
+
+  Future<bool> _refresh() async {
+    final session = _session;
+    if (session == null || session.refreshToken.isEmpty) return false;
+    final response = await _raw('POST', '/auth/v1/token',
+        query: {'grant_type': 'refresh_token'},
+        body: {'refresh_token': session.refreshToken});
+    final status = response.statusCode ?? 0;
+    if (status >= 200 && status < 300 && response.data is Map) {
+      _session = AuthSession.fromAuthResponse(
+          Map<String, dynamic>.from(response.data as Map));
+      onSessionChanged?.call(_session!.encode());
+      return true;
+    }
+    if (status == 400 || status == 401 || status == 403) {
+      // Refresh token revoked or expired (signed out everywhere, password
+      // reset, account deleted): this login is over.
+      throw ApiException('Please sign in again.', statusCode: 401);
+    }
+    return false;
+  }
+
+  dynamic _unwrap(Response<dynamic> response) {
     final status = response.statusCode ?? 0;
     if (status >= 200 && status < 300) return response.data;
-
-    var message = 'Request failed ($status).';
-    final data = response.data;
-    if (data is Map && data['detail'] != null) {
-      final detail = data['detail'];
-      if (detail is String) {
-        message = detail;
-      } else if (detail is List && detail.isNotEmpty) {
-        // FastAPI validation errors arrive as a list of field problems.
-        final first = detail.first;
-        if (first is Map && first['msg'] != null) message = '${first['msg']}';
-      }
-    }
-    throw ApiException(message, statusCode: status);
+    throw _error(response.data, status);
   }
+
+  /// Supabase Auth and the database answer errors in different shapes;
+  /// either way the student sees one plain sentence.
+  static ApiException _error(dynamic data, int status) {
+    String? code;
+    String? message;
+    if (data is Map) {
+      code = (data['error_code'] ?? (data['code'] is String ? data['code'] : null))
+          as String?;
+      message = (data['msg'] ??
+              data['message'] ??
+              data['error_description'] ??
+              data['error']) as String?;
+    }
+    final friendly = _authMessages[code];
+    if (friendly != null) message = friendly;
+    if (status == 429 && friendly == null) {
+      message = 'Too many attempts. Wait a minute and try again.';
+    }
+    if (message == null || message.isEmpty) message = 'Request failed ($status).';
+    // PostgREST answers a missing/expired login with 401, or with 42501
+    // ("Please sign in again.") from the database.
+    final authProblem = status == 401 || code == '42501' || code == 'PGRST301';
+    return ApiException(message,
+        statusCode: authProblem ? 401 : status, code: code);
+  }
+
+  static const _authMessages = <String, String>{
+    'invalid_credentials': 'Incorrect email or password.',
+    'email_not_confirmed':
+        'Confirm your email first: enter the code we sent you.',
+    'user_already_exists': 'An account with that email already exists. Sign in instead.',
+    'email_exists': 'An account with that email already exists. Sign in instead.',
+    'otp_expired': 'That code is wrong or has expired. Request a new one.',
+    'over_email_send_rate_limit':
+        'Too many emails sent. Wait a minute, then ask for a new code.',
+    'over_request_rate_limit': 'Too many attempts. Wait a minute and try again.',
+    'weak_password': 'Choose a stronger password: at least 8 characters.',
+    'same_password': 'The new password must be different from the old one.',
+    'signup_disabled': 'New sign-ups are closed right now.',
+    'user_banned': 'This account has been disabled.',
+    'email_address_invalid': 'Enter a valid email address.',
+    'validation_failed': 'Check the email address and password.',
+    'PGRST202': 'The app and the server are out of step. Update the app.',
+  };
 
   static String _friendly(DioException e) {
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
-        return 'The server took too long to answer. Check that it is running.';
+        return 'The server took too long to answer. Check your connection and try again.';
       case DioExceptionType.connectionError:
-        return 'Cannot reach the server. Check the address in Settings and your network.';
+        return 'Cannot reach the server. Check your internet connection.';
       default:
         return 'Network error: ${e.message ?? 'unknown problem'}';
     }
   }
 
-  Future<Map<String, dynamic>> _get(String path,
-          [Map<String, dynamic>? query]) async =>
-      Map<String, dynamic>.from(await _send('GET', path, query: query) as Map);
-
-  Future<Map<String, dynamic>> _post(String path, {Object? body}) async {
-    final result = await _send('POST', path, body: body);
-    return result is Map ? Map<String, dynamic>.from(result) : <String, dynamic>{};
+  Future<Map<String, dynamic>> _rpc(String name, [Map<String, dynamic>? args]) async {
+    final result = await _asUser('POST', '/rest/v1/rpc/$name', body: args ?? const {});
+    return Map<String, dynamic>.from(result as Map);
   }
 
-  // --- auth ---------------------------------------------------------------
+  AuthSession _sessionFrom(dynamic data) {
+    if (data is! Map || data['access_token'] == null) {
+      throw ApiException('Unexpected answer from the server. Try again.');
+    }
+    final session = AuthSession.fromAuthResponse(Map<String, dynamic>.from(data));
+    _session = session;
+    return session;
+  }
 
-  Future<({String token, User user})> register({
+  // --- accounts ------------------------------------------------------------------
+
+  /// Creates the account. Interests ride along as sign-up metadata and the
+  /// database turns them into the profile. With email confirmation on (the
+  /// normal case) Supabase emails a 6-digit code and there is no session yet.
+  Future<SignUpResult> register({
     required String email,
     required String password,
     required String name,
@@ -113,60 +275,62 @@ class ApiClient {
     int? graduationYear,
     required List<String> domains,
     required List<String> categories,
-    String otp = '',
   }) async {
-    final data = await _post('/api/auth/register', body: {
+    final data = await _asGuest('POST', '/auth/v1/signup', body: {
       'email': email,
       'password': password,
-      'otp': otp,
-      'name': name,
-      'institution': institution,
-      'graduation_year': graduationYear,
-      'domains': domains,
-      'categories': categories,
+      'data': {
+        'name': name,
+        'institution': institution,
+        'graduation_year': graduationYear,
+        'domains': domains,
+        'categories': categories,
+      },
     });
-    return (
-      token: data['token'] as String,
-      user: User.fromJson(data['user'] as Map<String, dynamic>),
-    );
+    if (data is Map && data['access_token'] != null) {
+      return SignUpResult(session: _sessionFrom(data));
+    }
+    final user = data is Map ? (data['user'] ?? data) : null;
+    if (user is Map && user['identities'] is List && (user['identities'] as List).isEmpty) {
+      // Supabase's answer for an email that already has an account.
+      throw ApiException(_authMessages['user_already_exists']!, statusCode: 409);
+    }
+    return SignUpResult(needsCode: true);
   }
 
-  Future<void> requestEmailCode(String email) =>
-      _post('/api/auth/otp/request', body: {'email': email});
+  /// Confirms sign-up with the emailed code and signs in.
+  Future<AuthSession> verifyEmailCode(String email, String code) async =>
+      _sessionFrom(await _asGuest('POST', '/auth/v1/verify',
+          body: {'type': 'email', 'email': email, 'token': code}));
 
-  /// Checks a sign-up code without using it up.
-  Future<void> verifyEmailCode(String email, String code) =>
-      _post('/api/auth/otp/verify', body: {'email': email, 'code': code});
+  Future<void> resendSignupCode(String email) async {
+    await _asGuest('POST', '/auth/v1/resend', body: {'type': 'signup', 'email': email});
+  }
 
-  /// Emails a reset code. The server answers the same whether or not the
-  /// account exists, so its message is shown as-is.
+  /// Emails a reset code. Supabase answers the same whether or not the
+  /// account exists, so the message never gives that away.
   Future<String> forgotPassword(String email) async {
-    final data =
-        await _post('/api/auth/password/forgot', body: {'email': email});
-    return (data['message'] ?? 'Check your email for a code.') as String;
+    await _asGuest('POST', '/auth/v1/recover', body: {'email': email});
+    return 'If an account exists for that email, we sent it a 6-digit code.';
   }
 
-  Future<({String token, User user})> resetPassword(
+  /// Checks the reset code, sets the new password, and signs out every other
+  /// device. Returns this device's new session.
+  Future<AuthSession> resetPassword(
       String email, String code, String newPassword) async {
-    final data = await _post('/api/auth/password/reset',
-        body: {'email': email, 'code': code, 'new_password': newPassword});
-    return (
-      token: data['token'] as String,
-      user: User.fromJson(data['user'] as Map<String, dynamic>),
-    );
+    _sessionFrom(await _asGuest('POST', '/auth/v1/verify',
+        body: {'type': 'recovery', 'email': email, 'token': code}));
+    await _asUser('PUT', '/auth/v1/user', body: {'password': newPassword});
+    await _signOutOthers();
+    return _session!;
   }
 
-  Future<({String token, User user})> login(
-      String email, String password) async {
-    final data = await _post('/api/auth/login',
-        body: {'email': email, 'password': password});
-    return (
-      token: data['token'] as String,
-      user: User.fromJson(data['user'] as Map<String, dynamic>),
-    );
-  }
+  Future<AuthSession> login(String email, String password) async =>
+      _sessionFrom(await _asGuest('POST', '/auth/v1/token',
+          query: {'grant_type': 'password'},
+          body: {'email': email, 'password': password}));
 
-  Future<User> me() async => User.fromJson(await _get('/api/me'));
+  Future<User> me() async => User.fromJson(await _rpc('sp_me'));
 
   Future<User> updateProfile({
     String? name,
@@ -182,36 +346,58 @@ class ApiClient {
       'domains': ?domains,
       'categories': ?categories,
     };
-    final result = await _send('PATCH', '/api/me', body: payload);
-    return User.fromJson(Map<String, dynamic>.from(result as Map));
+    return User.fromJson(await _rpc('sp_update_profile', {'p': payload}));
   }
 
-  /// Changes the password and signs every other device out. Returns the new
-  /// session for this device.
-  Future<({String token, User user})> changePassword(
-      String current, String next) async {
-    final data = await _post('/api/me/password',
-        body: {'current_password': current, 'new_password': next});
-    return (
-      token: data['token'] as String,
-      user: User.fromJson(data['user'] as Map<String, dynamic>),
-    );
+  /// Checks the current password, sets the new one, and signs every other
+  /// device out. Returns this device's new session.
+  Future<AuthSession> changePassword(String email, String current, String next) async {
+    try {
+      await login(email, current);
+    } on ApiException catch (e) {
+      if (e.code == 'invalid_credentials') {
+        throw ApiException('Current password is incorrect.', statusCode: 400);
+      }
+      rethrow;
+    }
+    await _asUser('PUT', '/auth/v1/user', body: {'password': next});
+    await _signOutOthers();
+    return _session!;
   }
 
-  Future<void> logoutEverywhere() => _post('/api/me/logout-all');
+  Future<void> _signOutOthers() async {
+    await _asUser('POST', '/auth/v1/logout', query: {'scope': 'others'});
+  }
+
+  /// Ends every login of this account, this one included.
+  Future<void> logoutEverywhere() async {
+    await _asUser('POST', '/auth/v1/logout', query: {'scope': 'global'});
+  }
+
+  /// Ends this device's login on the server. Best effort: signing out on
+  /// the phone must work even offline.
+  Future<void> logout() async {
+    try {
+      if (_session != null) {
+        await _raw('POST', '/auth/v1/logout',
+            query: {'scope': 'local'}, bearer: _session!.accessToken);
+      }
+    } catch (_) {}
+  }
 
   Future<void> deleteAccount() async {
-    await _send('DELETE', '/api/me');
+    await _rpc('sp_delete_me');
   }
 
-  // --- content ------------------------------------------------------------
+  // --- content ---------------------------------------------------------------------
 
-  Future<Taxonomy> taxonomy() async =>
-      Taxonomy.fromJson(await _get('/api/meta/taxonomy'));
+  /// Public: the interests screen comes before the account exists.
+  Future<Taxonomy> taxonomy() async => Taxonomy.fromJson(Map<String, dynamic>.from(
+      await _asGuest('POST', '/rest/v1/rpc/sp_taxonomy', body: const {}) as Map));
 
   Future<FeedPage> feed({String? category, int page = 1, int pageSize = 20}) async =>
-      FeedPage.fromJson(await _get('/api/feed',
-          {'category': category, 'page': page, 'page_size': pageSize}));
+      FeedPage.fromJson(await _rpc('sp_feed',
+          {'p_category': category, 'p_page': page, 'p_page_size': pageSize}));
 
   Future<FeedPage> explore({
     String? query,
@@ -220,122 +406,121 @@ class ApiClient {
     int page = 1,
     int pageSize = 20,
   }) async =>
-      FeedPage.fromJson(await _get('/api/events', {
-        'q': query,
-        'category': category,
-        'domain': domain,
-        'page': page,
-        'page_size': pageSize,
+      FeedPage.fromJson(await _rpc('sp_events', {
+        'p_q': query,
+        'p_category': category,
+        'p_domain': domain,
+        'p_page': page,
+        'p_page_size': pageSize,
       }));
 
   /// Closing or starting soon, soonest first. Only real dates.
   Future<FeedPage> calendar({int days = 60, int page = 1, int pageSize = 50}) async =>
-      FeedPage.fromJson(await _get(
-          '/api/calendar', {'days': days, 'page': page, 'page_size': pageSize}));
+      FeedPage.fromJson(await _rpc(
+          'sp_calendar', {'p_days': days, 'p_page': page, 'p_page_size': pageSize}));
 
   Future<FeedPage> bookmarks({int page = 1, int pageSize = 20}) async =>
       FeedPage.fromJson(
-          await _get('/api/bookmarks', {'page': page, 'page_size': pageSize}));
+          await _rpc('sp_saved_list', {'p_page': page, 'p_page_size': pageSize}));
 
-  Future<void> addBookmark(int eventId) =>
-      _post('/api/events/$eventId/bookmark');
+  Future<void> addBookmark(int eventId) => _rpc('sp_save', {'p_id': eventId});
 
-  Future<void> removeBookmark(int eventId) async {
-    await _send('DELETE', '/api/events/$eventId/bookmark');
-  }
+  Future<void> removeBookmark(int eventId) => _rpc('sp_unsave', {'p_id': eventId});
 
-  Future<void> markSeen(int eventId) => _post('/api/events/$eventId/seen');
+  Future<void> markSeen(int eventId) => _rpc('sp_mark_seen', {'p_id': eventId});
 
-  Future<Event> event(int id) async => Event.fromJson(await _get('/api/events/$id'));
+  Future<Event> event(int id) async => Event.fromJson(await _rpc('sp_event', {'p_id': id}));
 
   /// New matching items since [afterId]. With no [afterId] the server returns
   /// only a starting cursor, so a fresh install is not flooded.
-  Future<NewItems> newForMe({int? afterId, int limit = 5}) async =>
-      NewItems.fromJson(await _get(
-          '/api/notifications/new', {'after_id': afterId, 'limit': limit}));
+  Future<NewItems> newForMe({int? afterId, int limit = 5}) async => NewItems.fromJson(
+      await _rpc('sp_new_for_me', {'p_after_id': afterId, 'p_limit': limit}));
 
-  Future<void> registerDevice(String token) =>
-      _post('/api/me/device', body: {'token': token, 'platform': 'android'});
+  /// Instant push needs a server of our own; this version uses the phone's
+  /// 15-minute background check instead.
+  Future<void> registerDevice(String token) async {}
 
-  // --- plans and billing --------------------------------------------------
+  // --- plans and billing --------------------------------------------------------------
 
-  Future<PlanCatalog> plans() async =>
-      PlanCatalog.fromJson(await _get('/api/meta/plans'));
+  /// Payments are not part of this version: Premium is shown as coming soon.
+  Future<PlanCatalog> plans() async => PlanCatalog(
+        paymentsEnabled: false,
+        plans: const [],
+        freeFeatures: const [
+          'Hackathon, contest, research and news discovery',
+          'Study domains matched to you',
+          'Notifications for new matches',
+          'Event calendar, registration links and bookmarks',
+        ],
+        premiumFeatures: const [
+          'Follow unlimited study domains',
+          'Deadline reminders for saved items',
+        ],
+      );
 
-  Future<SubscriptionStatus> billingStatus() async =>
-      SubscriptionStatus.fromJson(await _get('/api/billing/status'));
-
-  /// Starts a subscription and returns the payment provider's hosted checkout
-  /// page. Premium switches on only after the provider confirms the payment
-  /// to the server; nothing the app says can unlock it.
-  Future<String> startCheckout(String planCode) async {
-    final data = await _post('/api/billing/subscribe', body: {'plan': planCode});
-    return (data['checkout_url'] ?? '') as String;
+  Future<SubscriptionStatus> billingStatus() async {
+    final user = await me();
+    return SubscriptionStatus(
+        paymentsEnabled: false,
+        isPremium: user.isPremium,
+        premiumUntil: user.premiumUntil);
   }
 
-  Future<void> cancelSubscription() => _post('/api/billing/cancel');
+  Future<String> startCheckout(String planCode) async =>
+      throw ApiException('Payments are not available yet.');
 
-  Future<Map<String, dynamic>> status() => _get('/api/status');
+  Future<void> cancelSubscription() async =>
+      throw ApiException('Payments are not available yet.');
 
   /// Cheap reachability probe.
   Future<bool> ping() async => await diagnose() == null;
 
   /// Tries the server and explains, in plain words, why it could not be
   /// reached. Returns null when it answered correctly.
-  ///
-  /// "Cannot reach the server" is useless when the real reason is a blocked
-  /// network, a misspelt address or a wrong clock, so each is named, and the
-  /// address that was tried is always included.
   Future<String?> diagnose() async {
-    final shown = baseUrl.isEmpty ? '(no address)' : baseUrl;
     final uri = Uri.tryParse(baseUrl);
-    if (baseUrl.isEmpty ||
-        uri == null ||
-        !(uri.scheme == 'http' || uri.scheme == 'https') ||
-        uri.host.isEmpty) {
-      return 'That is not a web address. It should start with http:// or '
-          'https://, for example https://your-server.example.com. You entered: $shown';
+    if (baseUrl.isEmpty || anonKey.isEmpty) {
+      return 'This copy of the app was built without its server details.';
     }
-
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      return 'The server address in this build is not valid: $baseUrl';
+    }
     try {
-      final response = await _dio.get<dynamic>('/healthz');
+      final response = await _dio.get<dynamic>('/auth/v1/health',
+          options: Options(headers: {'apikey': anonKey}));
       final status = response.statusCode ?? 0;
-      final data = response.data;
-      if (status == 200 && data is Map && data['ok'] == true) return null;
-      if (data is String && data.trimLeft().startsWith('<')) {
-        return 'Reached $shown, but it answered with a web page, not StudentPulse '
-            '(HTTP $status). A login page, filter or tunnel notice may be in the way.';
+      if (status == 200) return null;
+      if (status == 401 || status == 403) {
+        return 'The server refused this app\'s key. The app needs rebuilding with the right key.';
       }
-      return 'Reached $shown, but it did not answer like a StudentPulse server (HTTP $status).';
+      if (status == 503 || status == 540 || status == 544) {
+        return 'The server is paused or waking up. Try again in a minute.';
+      }
+      return 'The server answered unexpectedly (HTTP $status). Try again later.';
     } on DioException catch (e) {
       final inner = e.error;
       if (inner is HandshakeException || inner is TlsException ||
           e.type == DioExceptionType.badCertificate) {
-        return 'The secure connection to ${uri.host} failed. Check that the '
-            "phone's date and time are correct, then try again. ($shown)";
+        return 'The secure connection failed. Check that the phone\'s date and '
+            'time are correct, then try again.';
       }
       if (inner is SocketException) {
         final text = inner.message.toLowerCase();
         if (text.contains('lookup') || text.contains('resolve') ||
             text.contains('no address')) {
-          return 'Could not find ${uri.host}. The address may be misspelt, or this '
-              "network blocks it. Try mobile data instead of Wi-Fi. ($shown)";
+          return 'Could not find the server. You may be offline, or this network '
+              'blocks it. Try mobile data instead of Wi-Fi.';
         }
-        if (text.contains('refused')) {
-          return '${uri.host} was found but refused the connection. The server may '
-              "not be running, or the port is wrong. ($shown)";
-        }
-        return 'No route to ${uri.host}. This network may be blocking it. Try '
-            'mobile data instead of Wi-Fi. ($shown)';
+        return 'No connection to the server. This network may be blocking it. '
+            'Try mobile data instead of Wi-Fi.';
       }
       switch (e.type) {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.receiveTimeout:
         case DioExceptionType.sendTimeout:
-          return 'Timed out waiting for ${uri.host}. The network may be blocking '
-              'it, or the server is down. Try mobile data instead of Wi-Fi. ($shown)';
+          return 'Timed out reaching the server. Check your connection and try again.';
         default:
-          return 'Could not connect to ${uri.host}: ${e.message ?? 'unknown problem'}. ($shown)';
+          return 'Could not connect: ${e.message ?? 'unknown problem'}.';
       }
     }
   }

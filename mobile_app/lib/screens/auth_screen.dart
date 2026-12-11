@@ -51,38 +51,33 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
     if (_signUp) {
       await _completeSignUp();
-    } else {
-      setState(() => _busy = true);
-      try {
-        await ref.read(sessionProvider.notifier).signIn(_email.text.trim(), _password.text);
-      } on ApiException catch (e) {
-        _setError(e.message);
-      } finally {
+      return;
+    }
+    final email = _email.text.trim();
+    setState(() => _busy = true);
+    try {
+      await ref.read(sessionProvider.notifier).signIn(email, _password.text);
+    } on ApiException catch (e) {
+      if (e.code == 'email_not_confirmed') {
+        // Signed up earlier but never entered the code: finish that now.
         if (mounted) setState(() => _busy = false);
+        await _finishConfirmation(email, resend: true);
+        return;
       }
+      _setError(e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  /// Sign-up is two steps: credentials here, then interests. Asking for
-  /// interests before the account exists means a failed registration does not
-  /// throw away the student's choices.
+  /// Sign-up is: details here, then interests, then the emailed code.
+  /// Interests come before the account is created, so a failed sign-up does
+  /// not throw the student's choices away.
   Future<void> _completeSignUp() async {
     setState(() => _busy = true);
     Taxonomy taxonomy;
-    var otp = '';
     try {
-      final api = ref.read(apiProvider);
-      final needsCode = (await api.status())['email_verification'] == true;
-      if (needsCode) {
-        await api.requestEmailCode(_email.text.trim());
-        if (!mounted) return;
-        setState(() => _busy = false);
-        final code = await _askForSignUpCode(_email.text.trim());
-        if (code == null || !mounted) return;
-        otp = code;
-        setState(() => _busy = true);
-      }
-      taxonomy = await api.taxonomy();
+      taxonomy = await ref.read(apiProvider).taxonomy();
     } on ApiException catch (e) {
       _setError(e.message);
       if (mounted) setState(() => _busy = false);
@@ -105,39 +100,61 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     );
     if (picked == null || !mounted) return;
 
+    final email = _email.text.trim();
     setState(() => _busy = true);
+    bool needsCode;
     try {
-      await ref.read(sessionProvider.notifier).register(
-        email: _email.text.trim(),
-        password: _password.text,
-        name: _name.text.trim(),
-        institution: _institution.text.trim(),
-        graduationYear: int.tryParse(_gradYear.text.trim()),
-        domains: picked.domains,
-        categories: picked.categories,
-        otp: otp,
-      );
+      needsCode = await ref.read(sessionProvider.notifier).register(
+            email: email,
+            password: _password.text,
+            name: _name.text.trim(),
+            institution: _institution.text.trim(),
+            graduationYear: int.tryParse(_gradYear.text.trim()),
+            domains: picked.domains,
+            categories: picked.categories,
+          );
     } on ApiException catch (e) {
       _setError(e.message);
-    } finally {
       if (mounted) setState(() => _busy = false);
+      return;
     }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (needsCode) await _finishConfirmation(email);
   }
 
-  /// Shows the code dialog; the code is checked with the server before the
-  /// dialog closes, so a typo is caught here and not after the interests step.
-  Future<String?> _askForSignUpCode(String email) {
+  /// Asks for the emailed sign-up code. The code is checked by the server
+  /// before the dialog closes; on success the student is signed in and the
+  /// router leaves this screen.
+  Future<void> _finishConfirmation(String email, {bool resend = false}) async {
     final api = ref.read(apiProvider);
-    return showDialog<String>(
+    final session = ref.read(sessionProvider.notifier);
+    if (resend) {
+      final problem = await _attempt(() => api.resendSignupCode(email));
+      if (problem != null) {
+        _setError(problem);
+        return;
+      }
+    }
+    if (!mounted) return;
+    final code = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (_) => CodeDialog(
         title: 'Check your email',
-        message: 'We sent a 6-digit code to $email. It expires in 10 minutes.',
-        onSubmit: (code, _) => _attempt(() => api.verifyEmailCode(email, code)),
-        onResend: () => _attempt(() => api.requestEmailCode(email)),
+        message: 'We sent a 6-digit code to $email to confirm it is yours. '
+            'If it is not in your inbox within a minute, check spam.',
+        onSubmit: (code, _) => _attempt(() => session.verifySignupCode(email, code)),
+        onResend: () => _attempt(() => api.resendSignupCode(email)),
       ),
     );
+    if (code == null && mounted) {
+      setState(() {
+        _signUp = false;
+        _error = 'Your account is created but not confirmed yet. Sign in with '
+            'your email and password to enter the code.';
+      });
+    }
   }
 
   /// Runs [call] and turns an [ApiException] into its message (null = ok).
@@ -177,7 +194,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       barrierDismissible: false,
       builder: (_) => CodeDialog(
         title: 'Reset your password',
-        message: '$sent It expires in 10 minutes.',
+        message: sent,
         askNewPassword: true,
         submitLabel: 'Reset',
         onSubmit: (code, password) =>
@@ -411,14 +428,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                             ? 'Already have an account? Sign in'
                             : 'New here? Create an account',
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextButton.icon(
-                      onPressed: () => context.push('/settings'),
-                      icon: const Icon(Icons.dns_outlined, size: 17),
-                      label: const Text('Server settings'),
-                      style: TextButton.styleFrom(
-                          foregroundColor: AppColors.textMuted),
                     ),
                   ],
                 ),

@@ -4,6 +4,8 @@
     python -m app.cli list-owners
     python -m app.cli reset-password you@example.com
     python -m app.cli import-legacy data/studentpulse.db
+    python -m app.cli supabase-setup      (Supabase mode, DATABASE_URL set)
+    python -m app.cli collect-once        (Supabase mode, run by GitHub Actions)
 
 The owner role is granted only here, on the server, never over the network, so
 a stolen student login can never become an admin login. Passwords are typed
@@ -165,7 +167,24 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list-owners", help="show owner accounts")
     sub.add_parser("reset-password", help="set a new password for any account").add_argument("email")
     sub.add_parser("import-legacy", help="carry accounts over from the first version's database").add_argument("path")
+    sub.add_parser("supabase-setup", help="create or update the Supabase schema (Supabase mode)")
+    sub.add_parser("collect-once", help="run every collector once, then exit (Supabase mode)")
     args = parser.parse_args(argv)
+    if args.command in ("supabase-setup", "collect-once"):
+        import logging
+
+        from .services import supabase_setup
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+        try:
+            if args.command == "supabase-setup":
+                supabase_setup.apply_schema()
+                print("Supabase schema is up to date.")
+                return 0
+            return supabase_setup.collect_once()
+        except supabase_setup.SetupError as exc:
+            print(exc, file=sys.stderr)
+            return 2
     if args.command == "create-owner":
         return create_owner(args.email)
     if args.command == "list-owners":

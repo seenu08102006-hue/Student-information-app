@@ -1,18 +1,17 @@
-# Build the StudentPulse APK.
-#
-#   powershell -ExecutionPolicy Bypass -File build_apk.ps1 -Server http://192.168.1.10:8000
-#
-# With instant push (after creating a Firebase project, see README):
+# Build the StudentPulse APK for your Supabase project.
 #
 #   powershell -ExecutionPolicy Bypass -File build_apk.ps1 `
-#       -Server https://your-domain `
-#       -FirebaseConfig C:\path\to\google-services.json
+#       -SupabaseUrl https://<project-ref>.supabase.co `
+#       -SupabaseAnonKey <anon / publishable key>
 #
-# Without -FirebaseConfig the app still notifies, using a background check
-# about every 15 minutes.
+# Both values are in Supabase: Project Settings -> API. They are public by
+# design (they ship inside every APK). NEVER pass the service_role key.
+#
+# Notifications use the phone's background check, about every 15 minutes.
 
 param(
-    [string]$Server = "http://10.0.2.2:8000",
+    [Parameter(Mandatory = $true)][string]$SupabaseUrl,
+    [Parameter(Mandatory = $true)][string]$SupabaseAnonKey,
     [string]$FirebaseConfig = ""
 )
 
@@ -20,7 +19,25 @@ $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 $package = "com.studentpulse.studentpulse"
 
-$defines = @("--dart-define=STUDENTPULSE_API=$Server")
+$SupabaseUrl = $SupabaseUrl.Trim().TrimEnd("/")
+$SupabaseAnonKey = $SupabaseAnonKey.Trim()
+if ($SupabaseUrl -notmatch '^https://[a-z0-9-]+\.supabase\.co$') {
+    throw "SupabaseUrl should look like https://abcdefghijklmnop.supabase.co (got: $SupabaseUrl)"
+}
+if ($SupabaseAnonKey.Length -lt 20) { throw "SupabaseAnonKey looks too short." }
+# Refuse the secret key: it would give anyone with the APK full database access.
+$parts = $SupabaseAnonKey.Split(".")
+if ($SupabaseAnonKey.StartsWith("sb_secret_")) { throw "That is the SECRET key. Use the anon / publishable key." }
+if ($parts.Length -eq 3) {
+    $payload = $parts[1].Replace("-", "+").Replace("_", "/")
+    while ($payload.Length % 4) { $payload += "=" }
+    try {
+        $claims = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)) | ConvertFrom-Json
+        if ($claims.role -eq "service_role") { throw "That is the service_role key. Use the anon key." }
+    } catch [System.FormatException] { }
+}
+
+$defines = @("--dart-define=SUPABASE_URL=$SupabaseUrl", "--dart-define=SUPABASE_ANON_KEY=$SupabaseAnonKey")
 
 if ($FirebaseConfig) {
     if (-not (Test-Path $FirebaseConfig)) { throw "Not found: $FirebaseConfig" }
@@ -52,7 +69,7 @@ if ($deepest.Length -gt 250) {
           "Move the project somewhere short, like D:\StudentPulse, and run this again."
 }
 
-Write-Host "Server: $Server"
+Write-Host "Supabase project: $SupabaseUrl"
 flutter build apk --release @defines
 if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 

@@ -6,105 +6,74 @@ import 'package:studentpulse/core/api.dart';
 
 /// A Dio whose every request fails or answers the way a test dictates, so
 /// each reason for "cannot reach the server" can be checked without a network.
-Dio _dio({Object? error, DioExceptionType? type, Object? body, int status = 200}) {
-  final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
-  dio.httpClientAdapter = _Fake(error: error, type: type, body: body, status: status);
+Dio _dio({Object? error, DioExceptionType? type, int status = 200}) {
+  final dio = Dio(BaseOptions(
+      baseUrl: 'https://abc.supabase.co', validateStatus: (_) => true));
+  dio.httpClientAdapter = _Fake(error: error, type: type, status: status);
   return dio;
 }
 
 class _Fake implements HttpClientAdapter {
-  _Fake({this.error, this.type, this.body, this.status = 200});
+  _Fake({this.error, this.type, this.status = 200});
   final Object? error;
   final DioExceptionType? type;
-  final Object? body;
   final int status;
+  String? lastPath;
+  String? lastApiKey;
 
   @override
   Future<ResponseBody> fetch(RequestOptions options, Stream<List<int>>? requestStream,
       Future<void>? cancelFuture) async {
+    lastPath = options.path;
+    lastApiKey = options.headers['apikey'] as String?;
     if (type != null || error != null) {
       throw DioException(
           requestOptions: options, type: type ?? DioExceptionType.connectionError, error: error);
     }
-    return ResponseBody.fromString(
-      body is String ? body as String : '{"ok":true}',
-      status,
-      headers: {
-        Headers.contentTypeHeader: [body is String ? 'text/html' : 'application/json'],
-      },
-    );
+    return ResponseBody.fromString('{"name":"GoTrue"}', status,
+        headers: {Headers.contentTypeHeader: ['application/json']});
   }
 
   @override
   void close({bool force = false}) {}
 }
 
-Future<String?> _diagnose(String url, Dio dio) =>
-    ApiClient(baseUrl: url, dio: dio).diagnose();
+Future<String?> _diagnose(Dio dio, {String url = 'https://abc.supabase.co', String key = 'anon'}) =>
+    ApiClient(baseUrl: url, anonKey: key, dio: dio).diagnose();
 
 void main() {
-  test('a healthy server gives no problem', () async {
-    expect(await _diagnose('https://example.test', _dio()), isNull);
+  test('a healthy server gives no problem, using the app key', () async {
+    final dio = _dio();
+    expect(await _diagnose(dio), isNull);
+    final fake = dio.httpClientAdapter as _Fake;
+    expect(fake.lastPath, '/auth/v1/health');
+    expect(fake.lastApiKey, 'anon');
   });
 
-  test('an address that is not a web address is explained before any request', () async {
-    expect(await _diagnose('', _dio()), contains('not a web address'));
-    expect(await _diagnose('example.test', _dio()), contains('http://'));
-    expect(await _diagnose('ftp://example.test', _dio()), contains('not a web address'));
+  test('a build without server details says so before any request', () async {
+    expect(await _diagnose(_dio(), url: ''), contains('built without'));
+    expect(await _diagnose(_dio(), key: ''), contains('built without'));
+    expect(await _diagnose(_dio(), url: 'http://abc.supabase.co'), contains('not valid'));
   });
 
-  test('a web page instead of the API (tunnel notice, login wall) is named', () async {
-    final text = await _diagnose(
-        'https://example.test', _dio(body: '<!DOCTYPE html><html></html>'));
-    expect(text, contains('web page'));
-    expect(text, contains('https://example.test'));
-  });
-
-  test('a non-StudentPulse answer is named with its status', () async {
-    final text = await _diagnose('https://example.test', _dio(status: 502));
-    expect(text, contains('502'));
+  test('a rejected key and a paused project are named', () async {
+    expect(await _diagnose(_dio(status: 401)), contains('key'));
+    expect(await _diagnose(_dio(status: 503)), contains('paused'));
   });
 
   test('a TLS failure points at the phone clock', () async {
-    final text = await _diagnose('https://example.test',
-        _dio(error: const HandshakeException('bad certificate')));
+    final text = await _diagnose(_dio(error: const HandshakeException('bad cert')));
     expect(text, contains('date and time'));
   });
 
-  test('a DNS failure says the name could not be found', () async {
-    final text = await _diagnose('https://example.test',
-        _dio(error: const SocketException('Failed host lookup: example.test')));
-    expect(text, contains('Could not find example.test'));
-    expect(text, contains('mobile data'));
-  });
-
-  test('a refused connection says the server may not be running', () async {
-    final text = await _diagnose('http://192.168.1.5:8000',
-        _dio(error: const SocketException('Connection refused')));
-    expect(text, contains('refused'));
-    expect(text, contains('http://192.168.1.5:8000'));
-  });
-
-  test('an unreachable network suggests trying mobile data', () async {
-    final text = await _diagnose('http://192.168.1.5:8000',
-        _dio(error: const SocketException('Network is unreachable')));
-    expect(text, contains('No route'));
-    expect(text, contains('mobile data'));
-  });
-
-  test('a timeout is named as a timeout', () async {
-    final text = await _diagnose(
-        'https://example.test', _dio(type: DioExceptionType.connectionTimeout));
-    expect(text, contains('Timed out'));
-  });
-
-  test('ping is true only when diagnose finds nothing wrong', () async {
-    expect(await ApiClient(baseUrl: 'https://example.test', dio: _dio()).ping(), isTrue);
+  test('DNS failure, refusal and timeouts each get their own explanation', () async {
     expect(
-        await ApiClient(
-                baseUrl: 'https://example.test',
-                dio: _dio(type: DioExceptionType.connectionTimeout))
-            .ping(),
-        isFalse);
+        await _diagnose(_dio(error: const SocketException('Failed host lookup: abc'))),
+        contains('Could not find the server'));
+    expect(
+        await _diagnose(_dio(error: const SocketException('Connection refused'))),
+        contains('No connection'));
+    expect(await _diagnose(_dio(type: DioExceptionType.connectionTimeout)),
+        contains('Timed out'));
   });
 }

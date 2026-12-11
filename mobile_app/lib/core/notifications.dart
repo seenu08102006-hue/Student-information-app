@@ -287,11 +287,15 @@ class Notifications {
     if (!await isEnabled()) return 0;
     final token = await appStorage.read(key: StoreKeys.token);
     if (token == null || token.isEmpty) return 0;
-    final baseUrl =
-        await appStorage.read(key: StoreKeys.baseUrl) ?? ApiClient.defaultBaseUrl;
     final cursorText = await appStorage.read(key: StoreKeys.notifyCursor);
 
-    final api = ApiClient(baseUrl: baseUrl, token: token);
+    // A renewed login must be saved, or the app would be signed out the next
+    // time it opens (refresh tokens work once).
+    final api = ApiClient(
+      token: token,
+      onSessionChanged: (renewed) =>
+          appStorage.write(key: StoreKeys.token, value: renewed),
+    );
     final result = await api.newForMe(afterId: int.tryParse(cursorText ?? ''));
     await appStorage.write(
         key: StoreKeys.notifyCursor, value: '${result.cursor}');

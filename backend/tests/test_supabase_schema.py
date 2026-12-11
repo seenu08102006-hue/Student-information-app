@@ -1,0 +1,318 @@
+"""supabase/schema.sql against a real PostgreSQL.
+
+Skipped unless SUPABASE_TEST_PG_URL names a PostgreSQL server where these
+tests may create and drop a scratch database, e.g.
+
+    SUPABASE_TEST_PG_URL=postgresql://postgres@127.0.0.1:54329/postgres
+
+A stand-in for Supabase's auth schema (tests/supabase_auth_stub.sql) is
+loaded first. Each test signs in as a student exactly the way PostgREST
+does: SET ROLE authenticated plus the JWT's `sub` claim.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+PG_URL = os.environ.get("SUPABASE_TEST_PG_URL", "")
+pytestmark = pytest.mark.skipif(not PG_URL, reason="set SUPABASE_TEST_PG_URL to run")
+
+if PG_URL:
+    import psycopg
+    from psycopg import errors
+
+BACKEND = Path(__file__).resolve().parent.parent
+STUB = Path(__file__).with_name("supabase_auth_stub.sql")
+
+# Every field the app's Event.fromJson reads.
+EVENT_KEYS = {
+    "id", "title", "summary", "short_summary", "url", "source", "source_label",
+    "category", "category_label", "domains", "domain_labels", "organizer",
+    "location", "mode", "prize", "eligibility", "verified", "verification_note",
+    "deadline", "starts_at", "published_at", "first_seen_at", "bookmarked", "score",
+}
+USER_KEYS = {
+    "id", "email", "name", "institution", "graduation_year", "domains", "categories",
+    "created_at", "role", "is_premium", "premium_until", "domain_limit",
+}
+
+
+def _with_db(url: str, name: str) -> str:
+    base, _, _ = url.rpartition("/")
+    return f"{base}/{name}"
+
+
+def _setup(db_url: str) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env["DATABASE_URL"] = db_url
+    env["STUDENTPULSE_COLLECTOR"] = "0"
+    return subprocess.run(
+        [sys.executable, "-m", "app.cli", "supabase-setup"],
+        cwd=BACKEND, env=env, capture_output=True, text=True, timeout=300,
+    )
+
+
+@pytest.fixture(scope="module")
+def db_url():
+    name = f"sp_test_{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(PG_URL, autocommit=True) as admin:
+        # Roles are cluster-wide: tolerate leftovers from an earlier run.
+        for role in ("anon", "authenticated", "service_role"):
+            admin.execute(
+                f"do $$ begin if not exists (select 1 from pg_roles where rolname = '{role}') "
+                f"then create role {role} nologin; end if; end $$"
+            )
+        admin.execute(f'create database "{name}"')
+    url = _with_db(PG_URL, name)
+    stub = STUB.read_text(encoding="utf-8")
+    stub = "\n".join(line for line in stub.splitlines() if not line.startswith("create role"))
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute(stub)
+    result = _setup(url)
+    assert result.returncode == 0, result.stdout + result.stderr
+    yield url
+    with psycopg.connect(PG_URL, autocommit=True) as admin:
+        admin.execute(f'drop database "{name}" with (force)')
+
+
+@pytest.fixture
+def conn(db_url):
+    with psycopg.connect(db_url, autocommit=True) as c:
+        c.execute("delete from auth.users")
+        c.execute("delete from public.event_domains")
+        c.execute("delete from public.events")
+        yield c
+
+
+def _signup(conn, email: str, **meta) -> str:
+    row = conn.execute(
+        "insert into auth.users (email, raw_user_meta_data) values (%s, %s) returning id",
+        (email, json.dumps(meta)),
+    ).fetchone()
+    return str(row[0])
+
+
+def _as(conn, user_id: str | None, sql: str, params=()):
+    """Run one statement as the API would for this student (None = anon)."""
+    with conn.transaction():
+        conn.execute("set local role " + ("authenticated" if user_id else "anon"))
+        if user_id:
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (user_id,))
+        return conn.execute(sql, params).fetchone()[0]
+
+
+_hash = iter(range(10**9))
+
+
+def _event(conn, title: str, category: str, domains: list[str], *, days_old: float = 0,
+           deadline_in_days: float | None = None, summary: str = "", active: bool = True) -> int:
+    now = datetime.now(timezone.utc)
+    published = now - timedelta(days=days_old)
+    deadline = now + timedelta(days=deadline_in_days) if deadline_in_days is not None else None
+    event_id = conn.execute(
+        """insert into public.events
+           (content_hash, source, title, summary, short_summary, url, category, organizer,
+            location, mode, prize, eligibility, deadline, published_at, first_seen_at,
+            verified, verification_note, active)
+           values (%s, 'devpost', %s, %s, '', 'https://example.com', %s, 'Org', 'Online', 'online',
+                   '$ 500', '', %s, %s, %s, true, 'ok', %s)
+           returning id""",
+        (f"h{next(_hash)}", title, summary, category, deadline, published, published, active),
+    ).fetchone()[0]
+    for rank, domain in enumerate(domains):
+        conn.execute(
+            "insert into public.event_domains (event_id, domain, rank) values (%s, %s, %s)",
+            (event_id, domain, rank),
+        )
+    return event_id
+
+
+# --- security ------------------------------------------------------------------
+
+def test_setup_is_repeatable(db_url):
+    again = _setup(db_url)
+    assert again.returncode == 0, again.stdout + again.stderr
+
+
+@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log"])
+@pytest.mark.parametrize("role_is_user", [False, True])
+def test_no_table_is_reachable_through_the_api(conn, table, role_is_user):
+    user = _signup(conn, "a@example.com") if role_is_user else None
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, user, f"select count(*) from public.{table}")
+
+
+def test_anon_can_read_taxonomy_but_nothing_personal(conn):
+    taxonomy = _as(conn, None, "select public.sp_taxonomy()")
+    assert taxonomy["free_domain_limit"] == 3
+    assert {"key": "ai", "label": "Artificial Intelligence"} in taxonomy["domains"]
+    assert any(c["key"] == "hackathon" for c in taxonomy["categories"])
+    for call in ("public.sp_me()", "public.sp_feed()", "public.sp_delete_me()"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn, None, f"select {call}")
+
+
+def test_helpers_are_not_callable_from_the_api(conn):
+    user = _signup(conn, "a@example.com")
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, user, "select public.sp_profile_for_me()")
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, user, "select public.sp_setting_int('free_domain_limit', 3)")
+
+
+# --- accounts ----------------------------------------------------------------------
+
+def test_signup_metadata_becomes_a_clean_profile(conn):
+    user = _signup(conn, "a@example.com", name="Asha", institution="IIT", graduation_year="2027",
+                   domains=["ai", "bogus", "cse", "ai", "ece", "mech"], categories=["hackathon", "nope"])
+    me = _as(conn, user, "select public.sp_me()")
+    assert set(me) == USER_KEYS
+    assert me["id"] == user and me["email"] == "a@example.com"
+    assert me["name"] == "Asha" and me["graduation_year"] == 2027
+    assert me["domains"] == ["ai", "cse", "ece"]  # unknown and duplicates dropped, free limit kept
+    assert me["categories"] == ["hackathon"]
+    assert me["is_premium"] is False and me["domain_limit"] == 3
+
+
+def test_bad_signup_metadata_never_blocks_the_account(conn):
+    user = _signup(conn, "b@example.com", graduation_year="not a year", domains="ai")
+    me = _as(conn, user, "select public.sp_me()")
+    assert me["graduation_year"] is None and me["domains"] == []
+
+
+def test_update_profile_enforces_the_free_limit(conn):
+    user = _signup(conn, "a@example.com")
+    me = _as(conn, user, "select public.sp_update_profile(%s::jsonb)",
+             (json.dumps({"name": " Ravi ", "domains": ["ai", "cse"], "categories": ["contest"]}),))
+    assert me["name"] == "Ravi" and me["domains"] == ["ai", "cse"] and me["categories"] == ["contest"]
+    with pytest.raises(errors.InvalidParameterValue, match="up to 3 study domains"):
+        _as(conn, user, "select public.sp_update_profile(%s::jsonb)",
+            (json.dumps({"domains": ["ai", "cse", "ece", "mechanical"]}),))
+
+
+def test_delete_me_removes_everything(conn):
+    user = _signup(conn, "a@example.com")
+    event = _event(conn, "Hack", "hackathon", ["ai"])
+    _as(conn, user, "select public.sp_save(%s)", (event,))
+    _as(conn, user, "select public.sp_delete_me()")
+    assert conn.execute("select count(*) from auth.users").fetchone()[0] == 0
+    assert conn.execute("select count(*) from public.sp_profiles").fetchone()[0] == 0
+    assert conn.execute("select count(*) from public.sp_saved").fetchone()[0] == 0
+
+
+# --- feed -----------------------------------------------------------------------------
+
+def test_feed_ranks_matches_and_matches_the_app_shape(conn):
+    user = _signup(conn, "a@example.com", domains=["ai"], categories=["hackathon"])
+    best = _event(conn, "AI hackathon", "hackathon", ["ai"], days_old=1)
+    older = _event(conn, "Old AI hackathon", "hackathon", ["ai"], days_old=10)
+    _event(conn, "Law news", "news", ["law"], days_old=0)  # no match: hidden
+    feed = _as(conn, user, "select public.sp_feed(null, 1, 20)")
+    assert [e["id"] for e in feed["items"]] == [best, older]
+    assert feed["total"] == 2 and feed["has_more"] is False and feed["page"] == 1
+    item = feed["items"][0]
+    assert set(item) == EVENT_KEYS
+    assert item["category_label"] and item["domain_labels"] == ["Artificial Intelligence"]
+    assert item["source_label"] != "devpost"  # label comes from the collector registry
+    assert item["prize"] == "$500"
+    assert item["published_at"].endswith("+00:00") and "T" in item["published_at"]
+    assert 27 < item["score"] < 28.1  # 10 + 4 (first domain) + 6 (category) + ~7.4 fresh
+
+
+def test_feed_falls_back_when_nothing_matches(conn):
+    user = _signup(conn, "a@example.com", domains=["law"])
+    only = _event(conn, "AI thing", "news", ["ai"])
+    feed = _as(conn, user, "select public.sp_feed()")
+    assert [e["id"] for e in feed["items"]] == [only]
+
+
+def test_feed_paging_and_category(conn):
+    user = _signup(conn, "a@example.com")
+    ids = [_event(conn, f"N{i}", "news", ["ai"], days_old=i) for i in range(5)]
+    _event(conn, "C", "contest", ["ai"])
+    first = _as(conn, user, "select public.sp_feed('news', 1, 2)")
+    second = _as(conn, user, "select public.sp_feed('news', 3, 2)")
+    assert [e["id"] for e in first["items"]] == ids[:2] and first["has_more"] is True
+    assert [e["id"] for e in second["items"]] == ids[4:] and second["has_more"] is False
+    assert first["total"] == 5
+
+
+def test_inactive_and_stale_events_are_hidden(conn):
+    user = _signup(conn, "a@example.com")
+    _event(conn, "Gone", "news", ["ai"], active=False)
+    _event(conn, "Ancient", "news", ["ai"], days_old=400)
+    still_open = _event(conn, "Ancient but open", "news", ["ai"], days_old=400, deadline_in_days=5)
+    feed = _as(conn, user, "select public.sp_feed()")
+    assert [e["id"] for e in feed["items"]] == [still_open]
+
+
+def test_search_treats_wildcards_as_text(conn):
+    user = _signup(conn, "a@example.com")
+    hit = _event(conn, "100% free hackathon", "hackathon", ["ai"])
+    _event(conn, "100 free things", "hackathon", ["ai"])
+    found = _as(conn, user, "select public.sp_events(%s)", ("100%",))
+    assert [e["id"] for e in found["items"]] == [hit]
+    by_domain = _as(conn, user, "select public.sp_events(null, null, 'ai')")
+    assert by_domain["total"] == 2
+
+
+def test_calendar_lists_soonest_first(conn):
+    user = _signup(conn, "a@example.com")
+    later = _event(conn, "Later", "contest", ["ai"], deadline_in_days=20)
+    soon = _event(conn, "Soon", "contest", ["ai"], deadline_in_days=2)
+    _event(conn, "Past", "contest", ["ai"], deadline_in_days=-1)
+    cal = _as(conn, user, "select public.sp_calendar(60, 1, 50)")
+    assert [e["id"] for e in cal["items"]] == [soon, later]
+
+
+# --- saved, seen, notifications --------------------------------------------------------
+
+def test_saved_items_are_private(conn):
+    asha = _signup(conn, "a@example.com")
+    ravi = _signup(conn, "r@example.com")
+    event = _event(conn, "Hack", "hackathon", ["ai"])
+    _as(conn, asha, "select public.sp_save(%s)", (event,))
+    _as(conn, asha, "select public.sp_save(%s)", (event,))  # twice is fine
+    assert _as(conn, asha, "select public.sp_saved_list()")["total"] == 1
+    assert _as(conn, asha, "select public.sp_event(%s)", (event,))["bookmarked"] is True
+    assert _as(conn, ravi, "select public.sp_saved_list()")["total"] == 0
+    assert _as(conn, ravi, "select public.sp_event(%s)", (event,))["bookmarked"] is False
+    _as(conn, asha, "select public.sp_unsave(%s)", (event,))
+    assert _as(conn, asha, "select public.sp_saved_list()")["items"] == []
+
+
+def test_missing_event_is_a_clear_error(conn):
+    user = _signup(conn, "a@example.com")
+    with pytest.raises(errors.RaiseException, match="Event not found"):
+        _as(conn, user, "select public.sp_event(987654)")
+    with pytest.raises(errors.RaiseException):
+        _as(conn, user, "select public.sp_save(987654)")
+
+
+def test_mark_seen_is_idempotent(conn):
+    user = _signup(conn, "a@example.com")
+    event = _event(conn, "Hack", "hackathon", ["ai"])
+    _as(conn, user, "select public.sp_mark_seen(%s)", (event,))
+    _as(conn, user, "select public.sp_mark_seen(%s)", (event,))
+    assert conn.execute("select count(*) from public.sp_seen").fetchone()[0] == 1
+
+
+def test_new_for_me_cursor(conn):
+    user = _signup(conn, "a@example.com", domains=["ai"])
+    _event(conn, "Before", "news", ["ai"])
+    start = _as(conn, user, "select public.sp_new_for_me()")
+    assert start["count"] == 0 and start["items"] == [] and start["cursor"] > 0
+    match = _event(conn, "New AI", "news", ["ai"])
+    _event(conn, "New law", "news", ["law"])
+    new = _as(conn, user, "select public.sp_new_for_me(%s, 5)", (start["cursor"],))
+    assert new["count"] == 1 and [e["id"] for e in new["items"]] == [match]
+    assert new["cursor"] > start["cursor"] and new["reminder"] is None
+    again = _as(conn, user, "select public.sp_new_for_me(%s, 5)", (new["cursor"],))
+    assert again["count"] == 0

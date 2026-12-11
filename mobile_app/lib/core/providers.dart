@@ -65,28 +65,32 @@ class SessionNotifier extends Notifier<SessionState> {
   @override
   SessionState build() => const SessionState();
 
-  ApiClient get _api => ApiClient(baseUrl: state.baseUrl, token: state.token);
-  ApiClient get _anonymousApi => ApiClient(baseUrl: state.baseUrl);
+  ApiClient get _api =>
+      ApiClient(token: state.token, onSessionChanged: storeRenewedSession);
+  ApiClient get _guestApi => ApiClient();
 
-  /// Restore a previous session, if the stored token is still valid.
+  /// Restore a previous session, if it is still valid.
   Future<void> bootstrap() async {
-    var baseUrl = ApiClient.defaultBaseUrl;
     String? token;
     try {
-      baseUrl = await _storage.read(key: StoreKeys.baseUrl) ?? baseUrl;
       token = await _storage.read(key: StoreKeys.token);
     } catch (_) {
       // A corrupted keystore entry must not brick the app: start signed out.
       token = null;
     }
-    state = state.copyWith(baseUrl: baseUrl, token: token);
+    if (token != null && AuthSession.decode(token) == null) {
+      // A login from the old StudentPulse server: it cannot be carried over.
+      await _storage.delete(key: StoreKeys.token);
+      token = null;
+    }
+    state = state.copyWith(token: token);
 
     User? user;
     if (token != null) {
       try {
         user = await _api.me();
       } on ApiException catch (e) {
-        // Expired or revoked token (or a disabled account): sign in again.
+        // Expired or revoked login (or a deleted account): sign in again.
         if (e.isAuthError || e.statusCode == 403) {
           await _storage.delete(key: StoreKeys.token);
           state = state.copyWith(clearSession: true);
@@ -98,18 +102,22 @@ class SessionNotifier extends Notifier<SessionState> {
     if (state.isSignedIn) _startNotifications();
   }
 
-  Future<void> setBaseUrl(String url) async {
-    final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
-    await _storage.write(key: StoreKeys.baseUrl, value: cleaned);
-    state = state.copyWith(baseUrl: cleaned);
+  /// Stores a session the client renewed on its own. Refresh tokens are
+  /// single-use, so losing the new one would sign the student out.
+  Future<void> storeRenewedSession(String encoded) async {
+    try {
+      await _storage.write(key: StoreKeys.token, value: encoded);
+    } catch (_) {}
+    if (state.token != null) state = state.copyWith(token: encoded);
   }
 
   Future<void> signIn(String email, String password) async {
-    final result = await _anonymousApi.login(email, password);
-    await _accept(result.token, result.user);
+    await _acceptSession(await _guestApi.login(email, password));
   }
 
-  Future<void> register({
+  /// Creates the account. Returns true when the emailed code must be entered
+  /// next (see [verifySignupCode]); false when the student is signed in.
+  Future<bool> register({
     required String email,
     required String password,
     required String name,
@@ -117,10 +125,8 @@ class SessionNotifier extends Notifier<SessionState> {
     int? graduationYear,
     required List<String> domains,
     required List<String> categories,
-    String otp = '',
   }) async {
-    final result = await _anonymousApi.register(
-      otp: otp,
+    final result = await _guestApi.register(
       email: email,
       password: password,
       name: name,
@@ -129,7 +135,24 @@ class SessionNotifier extends Notifier<SessionState> {
       domains: domains,
       categories: categories,
     );
-    await _accept(result.token, result.user);
+    final session = result.session;
+    if (session == null) return true;
+    await _acceptSession(session);
+    return false;
+  }
+
+  /// Confirms the account with the emailed code and signs in.
+  Future<void> verifySignupCode(String email, String code) async {
+    await _acceptSession(await _guestApi.verifyEmailCode(email, code));
+  }
+
+  Future<void> _acceptSession(AuthSession session) async {
+    var latest = session.encode();
+    final user = await ApiClient(
+      token: latest,
+      onSessionChanged: (renewed) => latest = renewed,
+    ).me();
+    await _accept(latest, user);
   }
 
   Future<void> _accept(String token, User user) async {
@@ -161,17 +184,17 @@ class SessionNotifier extends Notifier<SessionState> {
 
   /// Sets a new password with an emailed code, then signs in with it.
   Future<void> resetPassword(String email, String code, String next) async {
-    final result = await _anonymousApi.resetPassword(email, code, next);
-    await _accept(result.token, result.user);
+    await _acceptSession(await _guestApi.resetPassword(email, code, next));
   }
 
-  /// Changes the password; other devices are signed out by the server.
+  /// Changes the password; other devices are signed out.
   Future<void> changePassword(String current, String next) async {
-    final result = await _api.changePassword(current, next);
-    await _accept(result.token, result.user);
+    final email = state.user?.email ?? '';
+    await _acceptSession(await _api.changePassword(email, current, next));
   }
 
   Future<void> signOut() async {
+    await _api.logout();
     await _clear();
   }
 
@@ -209,11 +232,13 @@ class SessionNotifier extends Notifier<SessionState> {
 final sessionProvider =
     NotifierProvider<SessionNotifier, SessionState>(SessionNotifier.new);
 
-/// A client that follows the session: new address or token, new client.
+/// A client that follows the session: new login, new client.
 final apiProvider = Provider<ApiClient>((ref) {
-  final baseUrl = ref.watch(sessionProvider.select((s) => s.baseUrl));
   final token = ref.watch(sessionProvider.select((s) => s.token));
-  return ApiClient(baseUrl: baseUrl, token: token);
+  return ApiClient(
+    token: token,
+    onSessionChanged: ref.read(sessionProvider.notifier).storeRenewedSession,
+  );
 });
 
 /// The signed-in student. Throws if nobody is signed in, which the router
