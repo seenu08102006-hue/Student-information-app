@@ -160,6 +160,24 @@ def import_legacy(path: str) -> int:
     return 0
 
 
+def _connection_hint(message: str) -> str | None:
+    """Plain-language advice for the usual database connection failures."""
+    text = message.lower()
+    if "password authentication failed" in text:
+        return ("The database refused the password. Use the DATABASE password (not your "
+                "Supabase login). If unsure, reset it: Supabase -> Project Settings -> "
+                "Database -> Reset database password, then paste the new one.")
+    if "tenant or user not found" in text:
+        return ("Supabase does not recognise that user name. Copy the Session pooler URI "
+                "again; the user must look like postgres.<project-ref>.")
+    if "could not translate host name" in text or "getaddrinfo failed" in text:
+        return "That host name could not be found. Check the URI and your internet connection."
+    if "timeout" in text or "timed out" in text:
+        return ("The database did not answer in time. Your network may block port 5432; "
+                "try another network (for example a phone hotspot).")
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -185,6 +203,12 @@ def main(argv: list[str] | None = None) -> int:
         except supabase_setup.SetupError as exc:
             print(exc, file=sys.stderr)
             return 2
+        except Exception as exc:  # connection problems: one clear line, not a traceback
+            hint = _connection_hint(str(exc))
+            if hint is None:
+                raise
+            print(hint, file=sys.stderr)
+            return 3
     if args.command == "create-owner":
         return create_owner(args.email)
     if args.command == "list-owners":

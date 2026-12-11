@@ -203,3 +203,13 @@ def test_cli_imports_accounts_from_the_first_version(tmp_path, client):
     assert cli.main(["import-legacy", str(tmp_path / "missing.db")]) == 1
     junk = tmp_path / "junk.db"; junk.write_text("not a database")
     assert cli.main(["import-legacy", str(junk)]) == 1
+
+
+def test_setup_connection_failures_get_one_clear_line():
+    from app.cli import _connection_hint
+
+    assert "Reset database password" in _connection_hint(
+        'FATAL:  password authentication failed for user "postgres"')
+    assert "postgres.<project-ref>" in _connection_hint("FATAL: Tenant or user not found")
+    assert _connection_hint("some other error") is None
+
