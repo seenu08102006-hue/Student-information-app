@@ -25,8 +25,10 @@ Future<void> showUpdateDialog(BuildContext context, AppUpdate update) {
             ],
             const SizedBox(height: 12),
             const Text(
-              'The new version downloads in your browser. Open it and tap '
-              'Install. You stay signed in.',
+              'The new version downloads in your browser. If it warns that '
+              'the file might be harmful, tap "Download anyway" (it says '
+              'that for every app outside the Play Store). Then open it and '
+              'tap Update. You stay signed in.',
               style: TextStyle(color: AppColors.textMuted, fontSize: 13),
             ),
           ],
