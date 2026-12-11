@@ -13,7 +13,10 @@ import 'interests_screen.dart';
 final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$');
 
 class AuthScreen extends ConsumerStatefulWidget {
-  const AuthScreen({super.key});
+  const AuthScreen({super.key, this.startInSignUp = false});
+
+  /// Open on the registration form (onboarding's "Get started").
+  final bool startInSignUp;
 
   @override
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
@@ -27,7 +30,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _institution = TextEditingController();
   final _gradYear = TextEditingController();
 
-  bool _signUp = false;
+  late bool _signUp = widget.startInSignUp;
   bool _busy = false;
   bool _obscure = true;
   String? _error;

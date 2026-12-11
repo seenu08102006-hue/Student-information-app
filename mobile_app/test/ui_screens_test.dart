@@ -1,0 +1,350 @@
+// Renders the redesigned screens at small, common and large phone sizes, and
+// with larger text, and fails on any layout overflow. With SCREENSHOT_DIR set
+// it also saves a PNG of each, for looking at the real UI:
+//
+//   $env:SCREENSHOT_DIR="C:\temp\shots"; flutter test test/ui_screens_test.dart
+//
+// Everything below is SAMPLE DATA for tests only. The app never shows it.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studentpulse/core/models.dart';
+import 'package:studentpulse/core/providers.dart';
+import 'package:studentpulse/core/repository.dart';
+import 'package:studentpulse/screens/home_screen.dart';
+import 'package:studentpulse/screens/interests_screen.dart';
+import 'package:studentpulse/screens/notifications_tab.dart';
+import 'package:studentpulse/screens/onboarding_screen.dart';
+import 'package:studentpulse/screens/splash_screen.dart';
+import 'package:studentpulse/ui/theme.dart';
+import 'package:studentpulse/ui/widgets.dart';
+
+final _shot = GlobalKey();
+
+Event _sample(
+  int id,
+  String category,
+  String title, {
+  List<String> domains = const ['ai'],
+  List<String> labels = const ['Artificial Intelligence'],
+  Duration? closesIn,
+  Duration age = const Duration(hours: 20),
+  String organizer = 'Sample organiser',
+  String mode = '',
+  String prize = '',
+  bool saved = false,
+}) =>
+    Event.fromJson({
+      'id': id,
+      'title': title,
+      'summary': 'Sample description used only by the UI tests to check that '
+          'long text wraps and truncates cleanly on every screen size.',
+      'url': 'https://example.com/$id',
+      'source': 'sample',
+      'source_label': 'Sample source',
+      'category': category,
+      'category_label': {
+        'hackathon': 'Hackathons',
+        'contest': 'Coding contests',
+        'research': 'Research papers',
+        'news': 'Tech news',
+      }[category],
+      'domains': domains,
+      'domain_labels': labels,
+      'organizer': organizer,
+      'mode': mode,
+      'prize': prize,
+      'verified': true,
+      'first_seen_at': DateTime.now().subtract(age).toUtc().toIso8601String(),
+      'deadline': closesIn == null ? null : DateTime.now().add(closesIn).toUtc().toIso8601String(),
+      'bookmarked': saved,
+    });
+
+FeedPage _page(List<Event> items) =>
+    FeedPage(items: items, page: 1, pageSize: 20, total: items.length + 40, hasMore: false);
+
+class _SampleRepository implements OpportunityRepository {
+  @override
+  Future<FeedPage> recommended({String? category, int page = 1, int pageSize = 20}) async =>
+      _page(switch (category) {
+        null => [
+            _sample(1, 'hackathon', 'Sample AI Hackathon for Students',
+                closesIn: const Duration(days: 3), mode: 'online'),
+            _sample(2, 'contest', 'Sample Weekly Coding Contest', closesIn: const Duration(hours: 30)),
+            _sample(3, 'research', 'Sample paper on efficient language models'),
+          ],
+        'hackathon' => [
+            _sample(4, 'hackathon', 'Sample Climate Tech Hackathon',
+                mode: 'online', closesIn: const Duration(days: 12)),
+            _sample(5, 'hackathon', 'Sample Campus Build Weekend with a long name',
+                prize: r'$1,000', domains: const ['web'], labels: const ['Web Development']),
+          ],
+        'news' => [
+            _sample(6, 'news', 'Sample headline about a new open-source developer tool',
+                domains: const ['cse'], labels: const ['Computer Science']),
+            _sample(7, 'news', 'Sample headline about robotics research', age: const Duration(days: 2)),
+          ],
+        'research' => [
+            _sample(8, 'research', 'Sample paper: a study of graph neural networks for chemistry',
+                organizer: 'A. Author, B. Author, C. Author'),
+          ],
+        _ => const [],
+      });
+
+  @override
+  Future<FeedPage> upcoming({int days = 30, int pageSize = 50}) async => _page([
+        _sample(9, 'hackathon', 'Sample deadline this week', closesIn: const Duration(days: 2)),
+        _sample(10, 'contest', 'Sample contest registration closes',
+            closesIn: const Duration(days: 6), domains: const ['cse'], labels: const ['Computer Science']),
+      ]);
+
+  @override
+  Future<FeedPage> saved({int page = 1, int pageSize = 20}) async => _page([
+        _sample(11, 'hackathon', 'Sample saved hackathon', closesIn: const Duration(days: 1), saved: true),
+      ]);
+
+  @override
+  Future<FeedPage> search({String? query, String? category, String? domain, int page = 1, int pageSize = 20}) =>
+      recommended(category: category, page: page, pageSize: pageSize);
+
+  @override
+  Future<void> setSaved(int eventId, bool saved) async {}
+}
+
+class _SignedIn extends SessionNotifier {
+  @override
+  SessionState build() => SessionState(
+        ready: true,
+        token: 't',
+        introSeen: true,
+        user: User.fromJson({
+          'id': 'u1',
+          'email': 'student@example.com',
+          'name': 'Asha Sample',
+          'domains': ['ai', 'data_science'],
+          'categories': <String>[],
+        }),
+      );
+}
+
+/// The collector's real domain list (backend/app/processing/taxonomy.py).
+final _taxonomy = Taxonomy(
+  freeDomainLimit: 3,
+  domains: [
+    for (final (key, label) in const [
+      ('ai', 'Artificial Intelligence'), ('data_science', 'Data Science'),
+      ('cse', 'Computer Science'), ('web', 'Web Development'), ('mobile', 'Mobile Development'),
+      ('cybersecurity', 'Cybersecurity'), ('cloud', 'Cloud & DevOps'), ('blockchain', 'Blockchain'),
+      ('ece', 'Electronics & Communication'), ('eee', 'Electrical Engineering'),
+      ('mechanical', 'Mechanical Engineering'), ('civil', 'Civil Engineering'),
+      ('robotics', 'Robotics & IoT'), ('aerospace', 'Aerospace & Space'),
+      ('biotech', 'Biotechnology'), ('medical', 'Medical & Healthcare'),
+      ('commerce', 'Commerce & Finance'), ('management', 'Business & Management'),
+      ('design', 'Design & UI/UX'), ('law', 'Law'), ('general', 'General / Open to all'),
+    ])
+      TaxonomyEntry(key, label),
+  ],
+  categories: [
+    for (final (key, label) in const [
+      ('hackathon', 'Hackathons'), ('quiz', 'Quizzes'), ('contest', 'Coding contests'),
+      ('internship', 'Internships'), ('scholarship', 'Scholarships'), ('research', 'Research papers'),
+      ('workshop', 'Workshops'), ('conference', 'Conferences'), ('news', 'Tech news'),
+    ])
+      TaxonomyEntry(key, label),
+  ],
+);
+
+Future<void> _loadFonts() async {
+  final manifest = json.decode(await rootBundle.loadString('FontManifest.json')) as List<dynamic>;
+  for (final family in manifest.cast<Map<String, dynamic>>()) {
+    final loader = FontLoader(family['family'] as String);
+    for (final font in (family['fonts'] as List<dynamic>).cast<Map<String, dynamic>>()) {
+      loader.addFont(rootBundle.load(font['asset'] as String));
+    }
+    await loader.load();
+  }
+}
+
+const _sizes = <(String, Size)>[
+  ('small', Size(320, 640)),
+  ('common', Size(360, 800)),
+  ('large', Size(412, 915)),
+];
+
+Future<void> _show(
+  WidgetTester tester,
+  Widget screen, {
+  required Size size,
+  double textScale = 1,
+  List overrides = const [],
+}) async {
+  tester.view.physicalSize = size * 3;
+  tester.view.devicePixelRatio = 3;
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      opportunityRepositoryProvider.overrideWithValue(_SampleRepository()),
+      ...overrides.cast(),
+    ],
+    child: RepaintBoundary(
+      key: _shot,
+      child: MaterialApp(
+        theme: buildTheme(),
+        debugShowCheckedModeBanner: false,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: screen,
+      ),
+    ),
+  ));
+  await tester.runAsync(() async {
+    await precacheImage(const AssetImage('assets/logo.png'), tester.element(find.byKey(_shot)));
+  });
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
+Future<void> _capture(WidgetTester tester, String name) async {
+  final dir = Platform.environment['SCREENSHOT_DIR'];
+  if (dir == null || dir.isEmpty) return;
+  final boundary = tester.renderObject(find.byKey(_shot)) as RenderRepaintBoundary;
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 2);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    Directory(dir).createSync(recursive: true);
+    File('$dir/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+  });
+}
+
+void main() {
+  setUpAll(_loadFonts);
+  tearDown(() {
+    final view = TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
+    view.resetPhysicalSize();
+    view.resetDevicePixelRatio();
+  });
+
+  for (final (name, size) in _sizes) {
+    testWidgets('splash fits a $name phone', (tester) async {
+      await _show(tester, const SplashScreen(), size: size);
+      await tester.pump(const Duration(seconds: 3));
+      await _capture(tester, 'splash_$name');
+    });
+
+    testWidgets('onboarding fits a $name phone', (tester) async {
+      await _show(tester, const OnboardingScreen(), size: size);
+      await tester.pump(const Duration(seconds: 1));
+      await _capture(tester, 'onboarding_1_$name');
+      for (final slide in [2, 3]) {
+        await tester.tap(find.text('Next'));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await _capture(tester, 'onboarding_${slide}_$name');
+      }
+      expect(find.text('Get started'), findsOneWidget);
+    });
+
+    testWidgets('domain selection fits a $name phone', (tester) async {
+      await _show(
+        tester,
+        InterestsScreen(
+          args: InterestsArgs(
+            taxonomy: _taxonomy,
+            initialDomains: const ['ai', 'data_science'],
+            initialCategories: const ['hackathon'],
+            actionLabel: 'Continue',
+            title: 'Your interests',
+            domainLimit: 3,
+          ),
+        ),
+        size: size,
+      );
+      await _capture(tester, 'domains_$name');
+      // A third pick reaches the free limit; the rest dim.
+      await tester.tap(find.text('Web Development'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('3 of 3 selected · the free plan\'s limit'), findsOneWidget);
+      await _capture(tester, 'domains_full_$name');
+    });
+
+    testWidgets('home dashboard fits a $name phone', (tester) async {
+      await _show(tester, const HomeTab(), size: size,
+          overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+      expect(find.text('Recommended for you'), findsOneWidget);
+      expect(find.text('Sample AI Hackathon for Students'), findsOneWidget);
+      await _capture(tester, 'home_top_$name');
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -900));
+      await tester.pump(const Duration(milliseconds: 400));
+      await _capture(tester, 'home_middle_$name');
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1100));
+      await tester.pump(const Duration(milliseconds: 400));
+      await _capture(tester, 'home_bottom_$name');
+    });
+
+    testWidgets('notifications fit a $name phone', (tester) async {
+      await _show(tester, const NotificationsTab(), size: size,
+          overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+      expect(find.text('Closing soon'), findsOneWidget);
+      await _capture(tester, 'notifications_$name');
+    });
+  }
+
+  testWidgets('home survives large accessibility text', (tester) async {
+    await _show(tester, const HomeTab(), size: const Size(360, 800), textScale: 1.3,
+        overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+    await _capture(tester, 'home_text130');
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -900));
+    await tester.pump(const Duration(milliseconds: 400));
+    await _capture(tester, 'home_text130_middle');
+  });
+
+  testWidgets('domain grid survives large accessibility text', (tester) async {
+    await _show(
+      tester,
+      InterestsScreen(
+        args: InterestsArgs(
+          taxonomy: _taxonomy,
+          initialDomains: const ['ai'],
+          initialCategories: const [],
+          actionLabel: 'Continue',
+          domainLimit: 3,
+        ),
+      ),
+      size: const Size(360, 800),
+      textScale: 1.3,
+    );
+    await _capture(tester, 'domains_text130');
+  });
+
+  testWidgets('the bottom bar fits five tabs on a small phone', (tester) async {
+    await _show(
+      tester,
+      Scaffold(
+        body: const SizedBox.expand(),
+        bottomNavigationBar: AppBottomNav(
+          items: const [
+            NavItem(icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: 'Home'),
+            NavItem(icon: Icons.explore_outlined, activeIcon: Icons.explore_rounded, label: 'Explore'),
+            NavItem(icon: Icons.bookmark_border_rounded, activeIcon: Icons.bookmark_rounded, label: 'Saved'),
+            NavItem(icon: Icons.notifications_none_rounded, activeIcon: Icons.notifications_rounded, label: 'Notifications'),
+            NavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
+          ],
+          currentIndex: Tabs.notifications,
+          onTap: (_) {},
+        ),
+      ),
+      size: const Size(320, 640),
+    );
+    await _capture(tester, 'nav_small');
+  });
+}

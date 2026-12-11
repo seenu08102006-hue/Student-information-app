@@ -2,19 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import 'core/brand.dart';
 import 'core/models.dart';
 import 'core/providers.dart';
 import 'screens/auth_screen.dart';
 import 'screens/calendar_tab.dart';
 import 'screens/event_detail.dart';
+import 'screens/explore_tab.dart';
+import 'screens/for_you_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/interests_screen.dart';
+import 'screens/notifications_tab.dart';
+import 'screens/onboarding_screen.dart';
 import 'screens/premium_screen.dart';
 import 'screens/profile_tab.dart';
+import 'screens/saved_tab.dart';
 import 'screens/settings_screen.dart';
-import 'ui/theme.dart';
-import 'ui/widgets.dart';
+import 'screens/splash_screen.dart';
+
+export 'screens/splash_screen.dart' show SplashScreen;
 
 /// Screens reachable without an account.
 const _publicPaths = {'/login', '/settings', '/interests'};
@@ -26,12 +31,14 @@ const _publicPaths = {'/login', '/settings', '/interests'};
 String? redirectFor({required SessionState session, required String path}) {
   if (!session.ready) return path == '/splash' ? null : '/splash';
   if (!session.isSignedIn) {
+    // First launch on this phone: the onboarding slides, once.
+    if (!session.introSeen) return path == '/welcome' ? null : '/welcome';
     // Signed out people may sign in, change the server address, and pick
     // interests while signing up. Everything else goes to sign-in.
     return _publicPaths.contains(path) ? null : '/login';
   }
-  // Signed in: the splash and sign-in screens have nothing left to do.
-  if (path == '/splash' || path == '/login') return '/home';
+  // Signed in: the splash, onboarding and sign-in have nothing left to do.
+  if (path == '/splash' || path == '/login' || path == '/welcome') return '/home';
   return null;
 }
 
@@ -41,7 +48,8 @@ final routerProvider = Provider<GoRouter>((ref) {
   final refresh = ValueNotifier<int>(0);
   ref.listen<SessionState>(sessionProvider, (previous, next) {
     if (previous?.ready != next.ready ||
-        previous?.isSignedIn != next.isSignedIn) {
+        previous?.isSignedIn != next.isSignedIn ||
+        previous?.introSeen != next.introSeen) {
       refresh.value++;
     }
   });
@@ -55,15 +63,29 @@ final routerProvider = Provider<GoRouter>((ref) {
       path: state.uri.path,
     ),
     routes: [
-      GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
-      GoRoute(path: '/login', builder: (_, _) => const AuthScreen()),
+      GoRoute(
+        path: '/splash',
+        pageBuilder: (_, _) => const NoTransitionPage(child: SplashScreen()),
+      ),
+      GoRoute(
+        path: '/welcome',
+        pageBuilder: (_, state) => _fade(state, const OnboardingScreen()),
+      ),
+      GoRoute(
+        path: '/login',
+        pageBuilder: (_, state) => _fade(
+          state,
+          AuthScreen(startInSignUp: state.uri.queryParameters['mode'] == 'signup'),
+        ),
+      ),
       GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
       GoRoute(
         path: '/interests',
-        builder: (_, state) =>
-            InterestsScreen(args: state.extra! as InterestsArgs),
+        builder: (_, state) => InterestsScreen(args: state.extra! as InterestsArgs),
       ),
       GoRoute(path: '/premium', builder: (_, _) => const PremiumScreen()),
+      GoRoute(path: '/for-you', builder: (_, _) => const ForYouScreen()),
+      GoRoute(path: '/calendar', builder: (_, _) => const CalendarTab()),
       GoRoute(
         path: '/event/:id',
         builder: (_, state) => EventDetailScreen(
@@ -74,19 +96,19 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       StatefulShellRoute.indexedStack(
-        builder: (_, _, shell) => AppShell(navigationShell: shell),
+        pageBuilder: (_, state, shell) => _fade(state, AppShell(navigationShell: shell)),
         branches: [
           StatefulShellBranch(routes: [
-            GoRoute(path: '/home', builder: (_, _) => const FeedTab()),
+            GoRoute(path: '/home', builder: (_, _) => const HomeTab()),
           ]),
           StatefulShellBranch(routes: [
             GoRoute(path: '/explore', builder: (_, _) => const ExploreTab()),
           ]),
           StatefulShellBranch(routes: [
-            GoRoute(path: '/calendar', builder: (_, _) => const CalendarTab()),
+            GoRoute(path: '/saved', builder: (_, _) => const SavedTab()),
           ]),
           StatefulShellBranch(routes: [
-            GoRoute(path: '/saved', builder: (_, _) => const SavedTab()),
+            GoRoute(path: '/notifications', builder: (_, _) => const NotificationsTab()),
           ]),
           StatefulShellBranch(routes: [
             GoRoute(path: '/profile', builder: (_, _) => const ProfileTab()),
@@ -101,39 +123,13 @@ final routerProvider = Provider<GoRouter>((ref) {
   return router;
 });
 
-class SplashScreen extends StatelessWidget {
-  const SplashScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AppLogo(size: 76),
-            const SizedBox(height: 18),
-            const Text(
-              appName,
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(appTagline,
-                style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-            const SizedBox(height: 28),
-            const SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2.2),
-            ),
-          ],
-        ),
+/// Cross-fade for the big moves (splash to onboarding, sign-in to home).
+CustomTransitionPage<void> _fade(GoRouterState state, Widget child) => CustomTransitionPage<void>(
+      key: state.pageKey,
+      child: child,
+      transitionDuration: const Duration(milliseconds: 450),
+      transitionsBuilder: (_, animation, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        child: child,
       ),
     );
-  }
-}

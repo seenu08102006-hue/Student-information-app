@@ -80,7 +80,7 @@ class _CalendarTabState extends ConsumerState<CalendarTab> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Calendar'), titleSpacing: 20),
+      appBar: AppBar(title: const Text('Upcoming dates'), titleTextStyle: AppText.title),
       body: Column(
         children: [
           FilterTabs(

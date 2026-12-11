@@ -42,7 +42,8 @@ Event _event({String? deadline, bool verified = true, String shortSummary = ''})
 void main() {
   group('router redirects', () {
     const loading = SessionState();
-    const signedOut = SessionState(ready: true);
+    const signedOut = SessionState(ready: true, introSeen: true);
+    const firstLaunch = SessionState(ready: true);
     final signedIn = SessionState(ready: true, token: 't', user: _user());
 
     test('nothing happens until the stored session has been checked', () {
@@ -60,16 +61,24 @@ void main() {
       }
     });
 
-    test('signed-in people are moved past the splash and sign-in screens', () {
+    test('a first launch shows the onboarding slides before anything else', () {
+      expect(redirectFor(session: firstLaunch, path: '/splash'), '/welcome');
+      expect(redirectFor(session: firstLaunch, path: '/login'), '/welcome');
+      expect(redirectFor(session: firstLaunch, path: '/home'), '/welcome');
+      expect(redirectFor(session: firstLaunch, path: '/welcome'), isNull);
+    });
+
+    test('signed-in people are moved past the splash, onboarding and sign-in', () {
       expect(redirectFor(session: signedIn, path: '/splash'), '/home');
       expect(redirectFor(session: signedIn, path: '/login'), '/home');
-      for (final stay in ['/home', '/calendar', '/premium', '/event/9']) {
+      expect(redirectFor(session: signedIn, path: '/welcome'), '/home');
+      for (final stay in ['/home', '/calendar', '/premium', '/event/9', '/for-you', '/notifications']) {
         expect(redirectFor(session: signedIn, path: stay), isNull, reason: stay);
       }
     });
 
     test('a token without a loaded user is not "signed in"', () {
-      final half = const SessionState(ready: true, token: 't');
+      final half = const SessionState(ready: true, token: 't', introSeen: true);
       expect(half.isSignedIn, isFalse);
       expect(redirectFor(session: half, path: '/home'), '/login');
     });

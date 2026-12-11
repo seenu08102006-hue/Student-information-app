@@ -20,4 +20,7 @@ class StoreKeys {
 
   /// '1' or '0'. Missing means on.
   static const notifyEnabled = 'notify_enabled';
+
+  /// '1' once the onboarding slides were shown (or the student signed in).
+  static const introSeen = 'intro_seen';
 }

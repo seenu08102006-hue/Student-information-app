@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,12 +11,12 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    systemNavigationBarColor: AppColors.surface,
-    systemNavigationBarIconBrightness: Brightness.light,
-  ));
+  SystemChrome.setSystemUIOverlayStyle(appSystemUi);
+  // The bundled font's licence, shown on the app's licences page.
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString('assets/fonts/OFL.txt');
+    yield LicenseEntryWithLineBreaks(const ['Plus Jakarta Sans'], text);
+  });
 
   // The container is made by hand so the notification plugin can be wired to
   // the session before the first frame: a tap on a notification that launched
@@ -38,7 +39,8 @@ Future<void> main() async {
     container: container,
     child: const StudentSphereApp(),
   ));
-  await session.bootstrap();
+  // Long enough for the splash animation; no longer than the login check.
+  await session.bootstrap(minimumSplash: const Duration(milliseconds: 1700));
   if (launchedFrom != null) session.openFromNotification(launchedFrom);
 }
 

@@ -23,6 +23,7 @@ class SessionState {
     this.token,
     this.user,
     this.pendingOpen,
+    this.introSeen = false,
   });
 
   /// False until the stored session has been checked, so the app shows a
@@ -35,6 +36,10 @@ class SessionState {
   /// A tapped notification waiting to be acted on: `event:42` or `feed`.
   final String? pendingOpen;
 
+  /// The onboarding slides were shown on this phone, or the student has
+  /// signed in here before. Signed-out first launches see them once.
+  final bool introSeen;
+
   bool get isSignedIn => token != null && user != null;
 
   SessionState copyWith({
@@ -43,6 +48,7 @@ class SessionState {
     String? token,
     User? user,
     String? pendingOpen,
+    bool? introSeen,
     bool clearSession = false,
     bool clearPending = false,
   }) =>
@@ -52,6 +58,7 @@ class SessionState {
         token: clearSession ? null : (token ?? this.token),
         user: clearSession ? null : (user ?? this.user),
         pendingOpen: clearPending ? null : (pendingOpen ?? this.pendingOpen),
+        introSeen: introSeen ?? this.introSeen,
       );
 }
 
@@ -73,10 +80,16 @@ class SessionNotifier extends Notifier<SessionState> {
   ApiClient get _guestApi => ApiClient();
 
   /// Restore a previous session, if it is still valid.
-  Future<void> bootstrap() async {
+  ///
+  /// [minimumSplash] keeps the splash up long enough for its animation, so a
+  /// fast start does not flash it.
+  Future<void> bootstrap({Duration minimumSplash = Duration.zero}) async {
+    final splash = Future<void>.delayed(minimumSplash);
     String? token;
+    var introSeen = false;
     try {
       token = await _storage.read(key: StoreKeys.token);
+      introSeen = await _storage.read(key: StoreKeys.introSeen) == '1';
     } catch (_) {
       // A corrupted keystore entry must not brick the app: start signed out.
       token = null;
@@ -86,7 +99,7 @@ class SessionNotifier extends Notifier<SessionState> {
       await _storage.delete(key: StoreKeys.token);
       token = null;
     }
-    state = state.copyWith(token: token);
+    state = state.copyWith(token: token, introSeen: introSeen || token != null);
 
     User? user;
     if (token != null) {
@@ -101,8 +114,17 @@ class SessionNotifier extends Notifier<SessionState> {
         // Any other failure (no network): stay signed in; screens will retry.
       }
     }
+    await splash;
     state = state.copyWith(ready: true, user: user);
     if (state.isSignedIn) _startNotifications();
+  }
+
+  /// The onboarding slides were shown: next time start at sign-in.
+  Future<void> markIntroSeen() async {
+    try {
+      await _storage.write(key: StoreKeys.introSeen, value: '1');
+    } catch (_) {}
+    state = state.copyWith(introSeen: true);
   }
 
   /// Stores a session the client renewed on its own. Refresh tokens are
@@ -160,7 +182,10 @@ class SessionNotifier extends Notifier<SessionState> {
 
   Future<void> _accept(String token, User user) async {
     await _storage.write(key: StoreKeys.token, value: token);
-    state = state.copyWith(token: token, user: user, ready: true);
+    try {
+      await _storage.write(key: StoreKeys.introSeen, value: '1');
+    } catch (_) {}
+    state = state.copyWith(token: token, user: user, ready: true, introSeen: true);
     _startNotifications();
   }
 

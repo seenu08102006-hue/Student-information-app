@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../core/models.dart';
 import '../core/providers.dart';
+import '../core/repository.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -141,30 +142,19 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
   /// Called by parent screens when a filter changes.
   Future<void> reload() => _load();
 
+  /// Saves go through [savedOverridesProvider], so every other card for the
+  /// same item (Home, Explore, Saved) flips too. Instant on screen, rolled
+  /// back if the server refuses.
   Future<void> _toggleBookmark(Event event) async {
-    final index = _items.indexWhere((e) => e.id == event.id);
-    if (index < 0) return;
-    final wasSaved = event.bookmarked;
-    final api = ref.read(apiProvider);
-
-    // Optimistic: the tap should feel instant, and we roll back on failure.
-    setState(() => _items[index] = event.copyWith(bookmarked: !wasSaved));
-
+    final saved = ref.read(savedOverridesProvider.notifier);
+    final wasSaved = saved.isSaved(event);
     try {
-      if (wasSaved) {
-        await api.removeBookmark(event.id);
-        if (widget.removeOnUnbookmark && mounted) {
-          setState(() => _items.removeWhere((e) => e.id == event.id));
-        }
-      } else {
-        await api.addBookmark(event.id);
+      await saved.toggle(event);
+      if (wasSaved && widget.removeOnUnbookmark && mounted) {
+        setState(() => _items.removeWhere((e) => e.id == event.id));
       }
     } on ApiException catch (e) {
       if (!mounted || _handledAuthError(e)) return;
-      final current = _items.indexWhere((el) => el.id == event.id);
-      if (current >= 0) {
-        setState(() => _items[current] = event.copyWith(bookmarked: wasSaved));
-      }
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.message)));
     }
@@ -174,6 +164,7 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
     final updated =
         await context.push<Event>('/event/${event.id}', extra: event);
     if (!mounted || updated == null) return;
+    ref.read(savedOverridesProvider.notifier).record(updated.id, updated.bookmarked);
     // The detail screen may have saved or unsaved it. Mirror that on the card.
     final index = _items.indexWhere((e) => e.id == updated.id);
     if (index < 0) return;
@@ -188,7 +179,13 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const LoadingView();
+    if (_loading) {
+      return const SingleChildScrollView(
+        physics: NeverScrollableScrollPhysics(),
+        padding: EdgeInsets.only(top: 8),
+        child: LoadingSkeleton.rows(count: 5),
+      );
+    }
 
     if (_error != null) {
       return StateMessage(
@@ -221,6 +218,7 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
       );
     }
 
+    final overrides = ref.watch(savedOverridesProvider);
     return RefreshIndicator(
       onRefresh: _load,
       color: AppColors.accent,
@@ -246,6 +244,7 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
           final event = _items[index];
           return EventCard(
             event: event,
+            saved: overrides[event.id] ?? event.bookmarked,
             onTap: () => _openDetail(event),
             onToggleBookmark: () => _toggleBookmark(event),
           );
