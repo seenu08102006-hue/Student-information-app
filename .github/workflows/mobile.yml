@@ -24,6 +24,12 @@ on:
 permissions:
   contents: read
 
+# The same Flutter as on the development PC. "Latest stable" changes under
+# us: a new release's stricter analyzer failed every build until pinned.
+# Upgrade both together: flutter upgrade on the PC, then this number.
+env:
+  FLUTTER_VERSION: "3.47.9"
+
 defaults:
   run:
     working-directory: mobile_app
@@ -36,6 +42,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
       - run: flutter analyze
@@ -62,6 +69,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
 
