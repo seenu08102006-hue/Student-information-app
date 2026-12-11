@@ -35,3 +35,13 @@ services:
       # Signs login tokens. Generated once by Render; never in git.
       - key: STUDENTPULSE_SECRET
         generateValue: true
+      # Email verification at sign-up. Fill these in the Render dashboard
+      # (sync: false keeps the values out of git). Leave empty to skip it.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false

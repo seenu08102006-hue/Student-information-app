@@ -5,7 +5,10 @@ import 'package:go_router/go_router.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../ui/theme.dart';
+import 'code_dialog.dart';
 import 'interests_screen.dart';
+
+final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$');
 
 class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key});
@@ -66,8 +69,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   Future<void> _completeSignUp() async {
     setState(() => _busy = true);
     Taxonomy taxonomy;
+    var otp = '';
     try {
-      taxonomy = await ref.read(apiProvider).taxonomy();
+      final api = ref.read(apiProvider);
+      final needsCode = (await api.status())['email_verification'] == true;
+      if (needsCode) {
+        await api.requestEmailCode(_email.text.trim());
+        if (!mounted) return;
+        setState(() => _busy = false);
+        final code = await _askForSignUpCode(_email.text.trim());
+        if (code == null || !mounted) return;
+        otp = code;
+        setState(() => _busy = true);
+      }
+      taxonomy = await api.taxonomy();
     } on ApiException catch (e) {
       _setError(e.message);
       if (mounted) setState(() => _busy = false);
@@ -100,12 +115,76 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         graduationYear: int.tryParse(_gradYear.text.trim()),
         domains: picked.domains,
         categories: picked.categories,
+        otp: otp,
       );
     } on ApiException catch (e) {
       _setError(e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Shows the code dialog; the code is checked with the server before the
+  /// dialog closes, so a typo is caught here and not after the interests step.
+  Future<String?> _askForSignUpCode(String email) {
+    final api = ref.read(apiProvider);
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CodeDialog(
+        title: 'Check your email',
+        message: 'We sent a 6-digit code to $email. It expires in 10 minutes.',
+        onSubmit: (code, _) => _attempt(() => api.verifyEmailCode(email, code)),
+        onResend: () => _attempt(() => api.requestEmailCode(email)),
+      ),
+    );
+  }
+
+  /// Runs [call] and turns an [ApiException] into its message (null = ok).
+  Future<String?> _attempt(Future<void> Function() call) async {
+    try {
+      await call();
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  Future<void> _forgotPassword() async {
+    final email = _email.text.trim();
+    if (!_emailPattern.hasMatch(email)) {
+      _setError('Enter your account email above, then tap "Forgot password?".');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    _setError(null);
+    setState(() => _busy = true);
+    final api = ref.read(apiProvider);
+    String sent;
+    try {
+      sent = await api.forgotPassword(email);
+    } on ApiException catch (e) {
+      _setError(e.message);
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final session = ref.read(sessionProvider.notifier);
+    // On success the session changes and the router leaves this screen.
+    await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CodeDialog(
+        title: 'Reset your password',
+        message: '$sent It expires in 10 minutes.',
+        askNewPassword: true,
+        submitLabel: 'Reset',
+        onSubmit: (code, password) =>
+            _attempt(() => session.resetPassword(email, code, password)),
+        onResend: () => _attempt(() => api.forgotPassword(email)),
+      ),
+    );
   }
 
   @override
@@ -193,8 +272,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       validator: (v) {
                         final value = (v ?? '').trim();
                         if (value.isEmpty) return 'Enter your email';
-                        if (!RegExp(r'^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$')
-                            .hasMatch(value)) {
+                        if (!_emailPattern.hasMatch(value)) {
                           return 'That does not look like an email address';
                         }
                         return null;
@@ -229,6 +307,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         return null;
                       },
                     ),
+
+                    if (!_signUp)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: _busy ? null : _forgotPassword,
+                          child: const Text('Forgot password?'),
+                        ),
+                      ),
 
                     if (_signUp) ...[
                       const SizedBox(height: 14),

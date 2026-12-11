@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../core/models.dart';
 import '../core/notifications.dart';
 import '../core/providers.dart';
+import '../core/version.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'interests_screen.dart';
@@ -472,7 +473,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
           const SizedBox(height: 26),
           const Center(
             child: Text(
-              'StudentPulse 1.0.0',
+              'StudentPulse $appVersion',
               style: TextStyle(color: AppColors.textMuted, fontSize: 12),
             ),
           ),

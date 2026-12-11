@@ -75,6 +75,8 @@ def status(db: Session = Depends(get_db)) -> dict:
     events = db.scalar(select(func.count()).select_from(Event)) or 0
     return {
         "ok": True,
+        "email_verification": config.REQUIRE_EMAIL_OTP,
+        "password_reset": config.EMAIL_ENABLED,
         "events": events,
         "registered_sources": len(REGISTRY),
         "collector": {"running": scheduler.status()["running"]},

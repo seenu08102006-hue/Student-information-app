@@ -34,12 +34,14 @@ Be sceptical of any project that doesn't tell you this. Here it is.
 | Short summaries, deadlines and "who can join", only for real opportunities and only when the text says so | Unit tests; live data (20 real deadlines) |
 | Link verification: is the link on the reporting source's own site | Unit tests; live data (0 of 230 unverified after fixing one alias) |
 | Accounts: PBKDF2 passwords, signed tokens, login throttling, change password, sign out everywhere, full account deletion | 16 tests |
+| Email OTP at sign-up: 6-digit code, hashed, 10-minute expiry, 5 tries, resend cooldown, per-IP limit. On when SMTP is configured | 14 tests (email faked); walked through in the release APK on an emulator; not yet sent through a real SMTP account |
+| Forgotten password by emailed code: same answer whether or not the account exists, signs out every other device | 5 tests; walked through in the release APK on an emulator |
 | Personal feed, search, calendar, bookmarks, notification check | 14 tests, and on a phone emulator |
 | Notifications: 15-minute background check (seen working on an Android 14 emulator), Firebase push planning and sending, premium deadline reminders | 6 push tests (sending is faked); emulator |
 | Owner-only admin portal at `/admin` with audit log | 19 tests; signed in and viewed in a browser |
 | Subscription logic: signatures, duplicate-webhook protection, grace period, cancel-at-period-end, refunds | 19 tests, **against a fake payment provider** |
 | Alembic migrations | Run on SQLite; checked against PostgreSQL by CI (see below) |
-| Android app on Flutter, Material 3, Riverpod, Dio, GoRouter, secure token storage | 32 tests, analyzer clean, emulator |
+| Android app on Flutter, Material 3, Riverpod, Dio, GoRouter, secure token storage | 47 tests, analyzer clean, emulator |
 
 ### Written, but never run in this project's development
 
@@ -84,8 +86,7 @@ Be sceptical of any project that doesn't tell you this. Here it is.
   needed yet. Add them only for a site that offers neither, and check its terms.
 - iOS and web apps, Prometheus/Grafana monitoring, Fail2ban, automated
   penetration testing, GDPR-style data export.
-- A password-reset email flow (needs an email provider). Today the owner resets
-  a password from the command line.
+- SMS (mobile-number) OTP: it needs a paid SMS provider, so email OTP is built instead.
 - **Second-by-second detection.** Sources are checked every 10 minutes to 1 hour.
   Only sources that push to you (webhooks) can be faster, and none of the current
   ones do. Never promise students "instant".
@@ -127,7 +128,7 @@ Student-information-app/
 │   │   │   └── schemas.py         Request and response shapes
 │   │   └── admin_portal/index.html   The owner portal (one self-contained page)
 │   ├── migrations/              Alembic: every schema change, versioned
-│   ├── tests/                   98 tests (pytest)
+│   ├── tests/                   119 tests (pytest)
 │   ├── deploy/                  systemd unit for a plain Linux server
 │   ├── Dockerfile
 │   └── start_server.ps1         Start on Windows
@@ -139,7 +140,7 @@ Student-information-app/
 │   │   │                        (Riverpod session), notifications.dart, storage.dart
 │   │   ├── ui/                  theme.dart, widgets.dart
 │   │   └── screens/             One file per screen (home, calendar, premium, ...)
-│   ├── test/                    32 tests plus a live-server journey test
+│   ├── test/                    47 tests plus a live-server journey test
 │   └── build_apk.ps1            Build the APK on Windows
 ├── docker-compose.yml           PostgreSQL + API + HTTPS (Caddy)
 ├── Caddyfile
@@ -396,13 +397,13 @@ a public API or feed that needs no key.
 ## Tests and CI
 
 ```powershell
-# backend: 98 tests, no server or internet needed
+# backend: 119 tests, no server or internet needed
 cd backend; .venv\Scripts\python.exe -m pytest tests
 
 # the same tests on PostgreSQL
 $env:TEST_DATABASE_URL="postgresql+psycopg://user:pass@localhost:5432/testdb"; python -m pytest tests
 
-# app: 32 tests, plus the analyzer
+# app: 47 tests, plus the analyzer
 cd mobile_app; flutter analyze; flutter test
 
 # app against a running server
@@ -440,6 +441,8 @@ path is too long: move the project somewhere short, like `D:\StudentPulse`.
 | `DATABASE_URL` | SQLite file in `backend/data` | `postgresql+psycopg://user:pass@host/db` in production |
 | `STUDENTPULSE_SECRET` | generated into `data/secret.key` | Signs login tokens |
 | `STUDENTPULSE_DATA_DIR` | `backend/data` | Database file (SQLite) and secret location |
+| `SMTP_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_FROM` | empty (verification off) | Email for sign-up codes. With these set, sign-up requires the code |
+| `STUDENTPULSE_REQUIRE_OTP` | `auto` | `auto` = required when SMTP is set; `1` = always; `0` = never |
 | `STUDENTPULSE_COLLECTOR` | `1` | `0` runs the API without collecting |
 | `STUDENTPULSE_FCM_CREDENTIALS` | empty (push off) | Path to the Firebase service account key |
 | `RAZORPAY_KEY_ID` / `_KEY_SECRET` / `_WEBHOOK_SECRET` | empty (payments off) | All three, or payments stay off |

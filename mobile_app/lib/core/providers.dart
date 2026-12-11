@@ -117,8 +117,10 @@ class SessionNotifier extends Notifier<SessionState> {
     int? graduationYear,
     required List<String> domains,
     required List<String> categories,
+    String otp = '',
   }) async {
     final result = await _anonymousApi.register(
+      otp: otp,
       email: email,
       password: password,
       name: name,
@@ -155,6 +157,12 @@ class SessionNotifier extends Notifier<SessionState> {
   }) async {
     final user = await _api.updateProfile(domains: domains, categories: categories);
     state = state.copyWith(user: user);
+  }
+
+  /// Sets a new password with an emailed code, then signs in with it.
+  Future<void> resetPassword(String email, String code, String next) async {
+    final result = await _anonymousApi.resetPassword(email, code, next);
+    await _accept(result.token, result.user);
   }
 
   /// Changes the password; other devices are signed out by the server.

@@ -92,3 +92,21 @@ RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
 RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
 RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
 PAYMENTS_ENABLED = bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET)
+
+# Email (SMTP) and sign-up verification ----------------------------------------
+# Empty host means email is switched off. Any SMTP provider works; Brevo and
+# Gmail (with an app password) both have free tiers.
+SMTP_HOST = os.environ.get("SMTP_HOST", "")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
+SMTP_USER = os.environ.get("SMTP_USER", "")
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", "") or SMTP_USER
+EMAIL_ENABLED = bool(SMTP_HOST and SMTP_FROM)
+# "auto": new accounts must verify their email when email is configured.
+# "1": always required (sign-up is refused while email is not configured).
+# "0": never required.
+_REQUIRE_OTP = os.environ.get("STUDENTPULSE_REQUIRE_OTP", "auto").strip().lower()
+REQUIRE_EMAIL_OTP = EMAIL_ENABLED if _REQUIRE_OTP == "auto" else _REQUIRE_OTP == "1"
+OTP_TTL_SECONDS = int(os.environ.get("STUDENTPULSE_OTP_TTL", 10 * 60))
+OTP_MAX_TRIES = int(os.environ.get("STUDENTPULSE_OTP_TRIES", 5))
+OTP_RESEND_SECONDS = int(os.environ.get("STUDENTPULSE_OTP_RESEND", 60))

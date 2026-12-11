@@ -62,6 +62,7 @@ def clean():
             plan.price_paise, plan.provider_plan_id, plan.active = price, None, True
         db.commit()
     auth_module._attempts.clear()
+    auth_module._otp_requests.clear()
     yield
 
 

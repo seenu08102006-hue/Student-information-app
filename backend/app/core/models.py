@@ -86,6 +86,8 @@ class User(Base):
     premium_until: Mapped[datetime | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # Set when the email address was proven with a one-time code at sign-up.
+    email_verified_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     bookmarks: Mapped[list[Bookmark]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
@@ -96,6 +98,22 @@ class User(Base):
 
     def is_premium(self, now: datetime | None = None) -> bool:
         return self.premium_until is not None and self.premium_until > (now or utcnow())
+
+
+class EmailOtp(Base):
+    """One pending code per email and purpose ("signup" or "reset").
+
+    Only a keyed hash of the code is stored.
+    """
+
+    __tablename__ = "email_otps"
+
+    email: Mapped[str] = mapped_column(String(254), primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(16), primary_key=True, default="signup")
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column()
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class Device(Base):

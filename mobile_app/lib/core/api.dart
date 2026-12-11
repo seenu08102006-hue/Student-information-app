@@ -113,16 +113,43 @@ class ApiClient {
     int? graduationYear,
     required List<String> domains,
     required List<String> categories,
+    String otp = '',
   }) async {
     final data = await _post('/api/auth/register', body: {
       'email': email,
       'password': password,
+      'otp': otp,
       'name': name,
       'institution': institution,
       'graduation_year': graduationYear,
       'domains': domains,
       'categories': categories,
     });
+    return (
+      token: data['token'] as String,
+      user: User.fromJson(data['user'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<void> requestEmailCode(String email) =>
+      _post('/api/auth/otp/request', body: {'email': email});
+
+  /// Checks a sign-up code without using it up.
+  Future<void> verifyEmailCode(String email, String code) =>
+      _post('/api/auth/otp/verify', body: {'email': email, 'code': code});
+
+  /// Emails a reset code. The server answers the same whether or not the
+  /// account exists, so its message is shown as-is.
+  Future<String> forgotPassword(String email) async {
+    final data =
+        await _post('/api/auth/password/forgot', body: {'email': email});
+    return (data['message'] ?? 'Check your email for a code.') as String;
+  }
+
+  Future<({String token, User user})> resetPassword(
+      String email, String code, String newPassword) async {
+    final data = await _post('/api/auth/password/reset',
+        body: {'email': email, 'code': code, 'new_password': newPassword});
     return (
       token: data['token'] as String,
       user: User.fromJson(data['user'] as Map<String, dynamic>),

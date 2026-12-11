@@ -88,7 +88,9 @@ void main() {
     final start = await api.newForMe();
     expect(start.items, isEmpty, reason: 'first check must not flood');
     expect(start.cursor, greaterThan(0));
-    final missed = await api.newForMe(afterId: start.cursor - 40, limit: 3);
+    // Clamped: a young server may hold fewer than 40 items.
+    final missed =
+        await api.newForMe(afterId: max(0, start.cursor - 40), limit: 3);
     expect(missed.cursor, start.cursor);
     expect(missed.items.length, lessThanOrEqualTo(3));
     if (missed.items.isNotEmpty) {

@@ -43,7 +43,7 @@ def test_security_headers_everywhere(client):
 
 def test_public_status_leaks_nothing_operational(client):
     status = client.get("/api/status").json()
-    assert set(status) == {"ok", "events", "registered_sources", "collector", "push", "payments"}
+    assert set(status) == {"ok", "email_verification", "password_reset", "events", "registered_sources", "collector", "push", "payments"}
     assert "users" not in status and "recent_runs" not in status
 
 

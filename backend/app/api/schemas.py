@@ -15,9 +15,25 @@ def _clean_keys(values: list[str], allowed: dict[str, str]) -> list[str]:
     return seen
 
 
+class OtpRequest(BaseModel):
+    email: str
+
+
+class OtpCheck(BaseModel):
+    email: str
+    code: str
+
+
+class PasswordReset(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
+
 class RegisterRequest(BaseModel):
     email: str
     password: str
+    otp: str = ""
     name: str = ""
     institution: str = ""
     graduation_year: int | None = None
