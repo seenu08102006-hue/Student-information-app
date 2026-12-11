@@ -6,9 +6,11 @@ import 'package:go_router/go_router.dart';
 
 import '../core/models.dart';
 import '../core/providers.dart';
+import '../core/update.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'paged_list.dart';
+import 'update_dialog.dart';
 
 /// Tab positions, matching the order of the router's branches.
 class Tabs {
@@ -34,7 +36,20 @@ class _AppShellState extends ConsumerState<AppShell> {
   void initState() {
     super.initState();
     // A tap that launched the app may already be waiting.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _handlePendingOpen());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handlePendingOpen();
+      _offerUpdate();
+    });
+  }
+
+  /// Offered once per app start, so "Later" really means later.
+  static bool _updateOffered = false;
+
+  Future<void> _offerUpdate() async {
+    if (_updateOffered) return;
+    _updateOffered = true;
+    final update = await ref.read(updateProvider.future);
+    if (update != null && mounted) await showUpdateDialog(context, update);
   }
 
   /// Act on a tapped notification: open that event, or a tab for a summary.

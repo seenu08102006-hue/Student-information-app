@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 import '../core/models.dart';
 import '../core/notifications.dart';
 import '../core/providers.dart';
+import '../core/update.dart';
 import '../core/version.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'interests_screen.dart';
+import 'update_dialog.dart';
 
 class ProfileTab extends ConsumerStatefulWidget {
   const ProfileTab({super.key});
@@ -67,6 +69,17 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _checkForUpdates() async {
+    ref.invalidate(updateProvider);
+    final update = await ref.read(updateProvider.future);
+    if (!mounted) return;
+    if (update == null) {
+      _toast('You have the latest version.');
+    } else {
+      await showUpdateDialog(context, update);
+    }
   }
 
   Future<void> _editInterests() async {
@@ -453,6 +466,12 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
           const SizedBox(height: 26),
           const SectionLabel('App'),
           _Tile(
+            icon: Icons.system_update_rounded,
+            label: 'Check for updates',
+            trailing: ref.watch(updateProvider).value != null ? 'new' : null,
+            onTap: _checkForUpdates,
+          ),
+          _Tile(
             icon: Icons.wifi_tethering_rounded,
             label: 'Connection check',
             onTap: () => context.push('/settings'),
@@ -469,10 +488,14 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
             onTap: _busy ? null : _confirmDelete,
           ),
           const SizedBox(height: 26),
-          const Center(
+          Center(
             child: Text(
-              'StudentPulse $appVersion',
-              style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+              switch (ref.watch(installedBuildProvider).value) {
+                final int build when build > 0 =>
+                  'StudentPulse $appVersion (build $build)',
+                _ => 'StudentPulse $appVersion',
+              },
+              style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
             ),
           ),
         ],

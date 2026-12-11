@@ -1,8 +1,17 @@
 name: Android app
 
 # Every push and pull request: analyze and test.
-# A tag like v1.2.0, or "Run workflow": also build the APK, keep it as a
-# download, and (for tags) attach it to the GitHub Release.
+#
+# Every push to main that changes the app (and "Run workflow"): build a
+# signed APK and publish it as the latest GitHub Release, with version.json
+# beside it. Installed apps read that file and offer "Update available".
+#
+# Needs (Settings -> Secrets and variables -> Actions):
+#   Variables: SUPABASE_URL, SUPABASE_ANON_KEY   (public, ship in the APK)
+#   Secrets:   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#              ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# mobile_app/github_secrets.ps1 copies each value for you. The repository
+# must be public, or phones cannot download the release.
 on:
   push:
     branches: ["main"]
@@ -34,15 +43,14 @@ jobs:
 
   build-apk:
     needs: check
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # to attach the APK to a release
+      contents: write # to publish the release
+    concurrency:
+      group: release
+      cancel-in-progress: false
     env:
-      # Set under Settings > Secrets and variables > Actions > Variables.
-      # "Variables" (not secrets): the Supabase project URL and anon key are
-      # public by design and ship inside the APK. Never put the service_role
-      # key here.
       SUPABASE_URL: ${{ vars.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
     steps:
@@ -57,10 +65,8 @@ jobs:
           cache: true
       - run: flutter pub get
 
-      # Optional release signing. Without these secrets the APK is signed with
-      # a debug key: fine for sideloading, not accepted by the Play Store.
-      #   ANDROID_KEYSTORE_BASE64   base64 of your upload keystore (.jks)
-      #   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+      # Every release must be signed with the same key, or Android refuses
+      # to install it over the previous version.
       - name: Set up release signing
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -68,9 +74,9 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "No signing secrets: building with the debug key."
-            exit 0
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Add the four ANDROID_* signing secrets (run mobile_app/github_secrets.ps1)."
+            exit 1
           fi
           echo "$KEYSTORE_B64" | base64 -d > android/app/upload-keystore.jks
           {
@@ -79,6 +85,14 @@ jobs:
             echo "keyAlias=$KEY_ALIAS"
             echo "keyPassword=$KEY_PASSWORD"
           } > android/key.properties
+
+      # The build number only ever goes up (Android requires it), so each
+      # run is newer than the last. The version name comes from pubspec.yaml.
+      - name: Work out the version
+        id: version
+        run: |
+          echo "build=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          echo "name=$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)" >> "$GITHUB_OUTPUT"
 
       # Instant push needs these four values from your google-services.json.
       # Leave the variables unset and the app uses its 15-minute background
@@ -89,36 +103,43 @@ jobs:
           FB_SENDER: ${{ vars.FIREBASE_SENDER_ID }}
           FB_APP: ${{ vars.FIREBASE_APP_ID }}
           FB_KEY: ${{ vars.FIREBASE_API_KEY }}
+          BUILD: ${{ steps.version.outputs.build }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
             echo "::error::Set the SUPABASE_URL and SUPABASE_ANON_KEY repository variables."
             exit 1
           fi
           DEFINES="--dart-define=SUPABASE_URL=$SUPABASE_URL --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          DEFINES="$DEFINES --dart-define=UPDATE_MANIFEST_URL=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/version.json"
           if [ -n "$FB_PROJECT" ] && [ -n "$FB_SENDER" ] && [ -n "$FB_APP" ] && [ -n "$FB_KEY" ]; then
             DEFINES="$DEFINES --dart-define=FIREBASE_PROJECT_ID=$FB_PROJECT --dart-define=FIREBASE_SENDER_ID=$FB_SENDER --dart-define=FIREBASE_APP_ID=$FB_APP --dart-define=FIREBASE_API_KEY=$FB_KEY"
             echo "Instant push: ON"
           else
             echo "Instant push: off (Firebase variables not set)"
           fi
-          flutter build apk --release $DEFINES
+          flutter build apk --release --build-number="$BUILD" $DEFINES
+          cp build/app/outputs/flutter-apk/app-release.apk StudentPulse.apk
 
-      - name: Name the APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk StudentPulse.apk
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: StudentPulse-apk
-          path: mobile_app/StudentPulse.apk
-          retention-days: 30
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        working-directory: .
+          BUILD: ${{ steps.version.outputs.build }}
+          VERSION: ${{ steps.version.outputs.name }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --title "StudentPulse $GITHUB_REF_NAME" \
-                 --notes "Android APK. Install it and create an account."
-          gh release upload "$GITHUB_REF_NAME" mobile_app/StudentPulse.apk --clobber
+          TAG="app-build-$BUILD"
+          NOTES="$(git log -1 --format=%B | head -c 1500)"
+          python3 - <<'EOF'
+          import json, os
+          tag = f"app-build-{os.environ['BUILD']}"
+          json.dump({
+              "version": os.environ["VERSION"],
+              "build": int(os.environ["BUILD"]),
+              "apk": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/StudentPulse.apk",
+              "notes": os.popen("git log -1 --format=%s").read().strip()[:300],
+          }, open("version.json", "w"))
+          EOF
+          cat version.json
+          gh release create "$TAG" StudentPulse.apk version.json \
+            --target "$GITHUB_SHA" --latest \
+            --title "StudentPulse $VERSION (build $BUILD)" \
+            --notes "$NOTES"

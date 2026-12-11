@@ -441,6 +441,26 @@ The APK is copied to `dist\StudentPulse.apk` (not uploaded to GitHub). If the
 build fails with "Could not write file" or "Font subsetting failed", the folder
 path is too long: move the project somewhere short, like `D:\StudentPulse`.
 
+## Ship an app update
+
+Push a change under `mobile_app/` to `main`. GitHub Actions (`mobile.yml`)
+tests it, builds a signed APK with a higher build number, and publishes it as
+the latest GitHub Release with a `version.json` beside it. Installed apps
+check that file when they start (and from Profile -> Check for updates) and
+offer "Update available"; the button downloads the APK, and Android installs
+it over the old one. The release notes are your commit message.
+
+One-time setup:
+
+- The repository must be **public**, or phones cannot download the release.
+- Add the signing key and Supabase values to GitHub:
+  `powershell -ExecutionPolicy Bypass -File mobile_app\github_secrets.ps1`
+  copies each of the 6 values in turn for you to paste.
+- **Back up `C:\Users\HP\StudentPulseKeys`.** Every update must be signed with
+  that key; if it is lost, phones have to uninstall the app to get updates.
+- Phones that installed an APK signed with the old debug key must uninstall
+  it once and install the new one.
+
 ## Configuration
 
 | Variable | Default | Purpose |
