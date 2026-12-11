@@ -344,6 +344,12 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
                     Text(user.email,
                         style: const TextStyle(
                             color: AppColors.textMuted, fontSize: 13)),
+                    if (user.studySummary.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(user.studySummary,
+                          style: const TextStyle(
+                              color: AppColors.textSecondary, fontSize: 12.5)),
+                    ],
                     if (user.institution.isNotEmpty ||
                         user.graduationYear != null) ...[
                       const SizedBox(height: 3),
@@ -392,17 +398,36 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
             ),
           const SizedBox(height: 22),
 
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _editInterests,
-            icon: const Icon(Icons.tune_rounded, size: 18),
-            label: const Text('Edit interests'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.textPrimary,
-              side: const BorderSide(color: AppColors.border),
-              minimumSize: const Size.fromHeight(50),
-              shape:
-                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          if (user.skills.isNotEmpty) ...[
+            const SectionLabel('Skills'),
+            Wrap(
+              spacing: 7,
+              runSpacing: 7,
+              children: [for (final skill in user.skills) _ReadOnlyChip(label: skill)],
             ),
+            const SizedBox(height: 22),
+          ],
+
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : () => context.push('/profile/edit'),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Edit profile'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _editInterests,
+                  icon: const Icon(Icons.tune_rounded, size: 18),
+                  label: const Text('Edit interests'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                ),
+              ),
+            ],
           ),
 
           const SizedBox(height: 34),

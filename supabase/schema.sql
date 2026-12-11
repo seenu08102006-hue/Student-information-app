@@ -32,6 +32,13 @@ create table if not exists public.sp_profiles (
     created_at      timestamptz not null default now()
 );
 
+-- Profile details from the app's profile setup. All optional; added later,
+-- so they are columns of their own rather than part of the create above.
+alter table public.sp_profiles add column if not exists degree        text   not null default '';
+alter table public.sp_profiles add column if not exists department    text   not null default '';
+alter table public.sp_profiles add column if not exists academic_year text   not null default '';
+alter table public.sp_profiles add column if not exists skills        text[] not null default '{}';
+
 create table if not exists public.sp_saved (
     user_id     uuid not null references auth.users (id) on delete cascade,
     event_id    integer not null references public.events (id) on delete cascade,
@@ -198,6 +205,10 @@ returns jsonb language sql stable set search_path = public, pg_temp as $$
         'graduation_year', p.graduation_year,
         'domains', to_jsonb(p.domains),
         'categories', to_jsonb(p.categories),
+        'degree', p.degree,
+        'department', p.department,
+        'academic_year', p.academic_year,
+        'skills', to_jsonb(p.skills),
         'created_at', public.sp_iso(p.created_at),
         'role', p.role,
         'is_premium', public.sp_is_premium(p),
@@ -217,6 +228,30 @@ returns text[] language sql stable set search_path = public, pg_temp as $$
         where exists (select 1 from public.sp_labels l where l.kind = p_kind and l.key = x.k)
         group by k
     ) s
+$$;
+
+-- Skills as the student typed them: trimmed, blanks and repeats (in any
+-- case) dropped, first spelling kept, at most 20 of at most 40 characters.
+-- Anything that is not a JSON list means none.
+create or replace function public.sp_clean_skills(p jsonb)
+returns text[] language sql immutable set search_path = public, pg_temp as $$
+    select coalesce(array_agg(s order by pos), '{}')
+    from (
+        select s, pos
+        from (
+            select distinct on (lower(s)) s, pos
+            from (
+                select left(trim(x.v), 40) as s, x.pos
+                from jsonb_array_elements_text(
+                         case when jsonb_typeof(p) = 'array' then p else '[]'::jsonb end
+                     ) with ordinality as x(v, pos)
+            ) typed
+            where s <> ''
+            order by lower(s), pos
+        ) unique_skills
+        order by pos
+        limit 20
+    ) kept
 $$;
 
 create or replace function public.sp_text_array(p jsonb)
@@ -272,14 +307,19 @@ begin
     exception when others then
         year := null;
     end;
-    insert into public.sp_profiles (user_id, name, institution, graduation_year, domains, categories)
+    insert into public.sp_profiles (user_id, name, institution, graduation_year, domains, categories,
+                                    degree, department, academic_year, skills)
     values (
         new.id,
         left(coalesce(meta ->> 'name', ''), 120),
         left(coalesce(meta ->> 'institution', ''), 200),
         year,
         domains[1:lim],   -- new accounts start on the free plan
-        public.sp_clean_keys('category', public.sp_text_array(meta -> 'categories'))
+        public.sp_clean_keys('category', public.sp_text_array(meta -> 'categories')),
+        left(trim(coalesce(meta ->> 'degree', '')), 80),
+        left(trim(coalesce(meta ->> 'department', '')), 120),
+        left(trim(coalesce(meta ->> 'academic_year', '')), 40),
+        public.sp_clean_skills(meta -> 'skills')
     )
     on conflict (user_id) do nothing;
     return new;
@@ -344,11 +384,25 @@ begin
     if p ? 'categories' and jsonb_typeof(p -> 'categories') = 'array' then
         row.categories := public.sp_clean_keys('category', public.sp_text_array(p -> 'categories'));
     end if;
+    if p ? 'degree' and p ->> 'degree' is not null then
+        row.degree := left(trim(p ->> 'degree'), 80);
+    end if;
+    if p ? 'department' and p ->> 'department' is not null then
+        row.department := left(trim(p ->> 'department'), 120);
+    end if;
+    if p ? 'academic_year' and p ->> 'academic_year' is not null then
+        row.academic_year := left(trim(p ->> 'academic_year'), 40);
+    end if;
+    if p ? 'skills' and jsonb_typeof(p -> 'skills') = 'array' then
+        row.skills := public.sp_clean_skills(p -> 'skills');
+    end if;
 
     update public.sp_profiles
        set name = row.name, institution = row.institution,
            graduation_year = row.graduation_year,
-           domains = row.domains, categories = row.categories
+           domains = row.domains, categories = row.categories,
+           degree = row.degree, department = row.department,
+           academic_year = row.academic_year, skills = row.skills
      where user_id = row.user_id;
     return public.sp_user_json(row);
 end

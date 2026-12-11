@@ -4,7 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import 'core/models.dart';
 import 'core/providers.dart';
-import 'screens/auth_screen.dart';
+import 'screens/auth/forgot_password_screen.dart';
+import 'screens/auth/register_screen.dart';
+import 'screens/auth/sign_in_screen.dart';
+import 'screens/auth/verify_email_screen.dart';
 import 'screens/calendar_tab.dart';
 import 'screens/event_detail.dart';
 import 'screens/explore_tab.dart';
@@ -14,6 +17,7 @@ import 'screens/interests_screen.dart';
 import 'screens/notifications_tab.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/premium_screen.dart';
+import 'screens/profile_setup_screen.dart';
 import 'screens/profile_tab.dart';
 import 'screens/saved_tab.dart';
 import 'screens/settings_screen.dart';
@@ -22,7 +26,10 @@ import 'screens/splash_screen.dart';
 export 'screens/splash_screen.dart' show SplashScreen;
 
 /// Screens reachable without an account.
-const _publicPaths = {'/login', '/settings', '/interests'};
+const _publicPaths = {'/login', '/register', '/verify', '/forgot', '/settings', '/interests'};
+
+/// Screens with nothing left to do once signed in.
+const _signedOutOnly = {'/splash', '/welcome', '/login', '/register', '/verify', '/forgot'};
 
 /// Where the signed-in/out state sends the app, or null to stay put.
 ///
@@ -33,12 +40,13 @@ String? redirectFor({required SessionState session, required String path}) {
   if (!session.isSignedIn) {
     // First launch on this phone: the onboarding slides, once.
     if (!session.introSeen) return path == '/welcome' ? null : '/welcome';
-    // Signed out people may sign in, change the server address, and pick
-    // interests while signing up. Everything else goes to sign-in.
+    // Signed out people may sign in, register (with its code and domains),
+    // reset a password, and change the server address. Everything else goes
+    // to sign-in.
     return _publicPaths.contains(path) ? null : '/login';
   }
-  // Signed in: the splash, onboarding and sign-in have nothing left to do.
-  if (path == '/splash' || path == '/login' || path == '/welcome') return '/home';
+  // Signed in: splash, onboarding, sign-in and sign-up are done with.
+  if (_signedOutOnly.contains(path)) return '/home';
   return null;
 }
 
@@ -71,13 +79,20 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/welcome',
         pageBuilder: (_, state) => _fade(state, const OnboardingScreen()),
       ),
+      GoRoute(path: '/login', pageBuilder: (_, state) => _fade(state, const SignInScreen())),
+      GoRoute(path: '/register', pageBuilder: (_, state) => _fade(state, const RegisterScreen())),
       GoRoute(
-        path: '/login',
-        pageBuilder: (_, state) => _fade(
-          state,
-          AuthScreen(startInSignUp: state.uri.queryParameters['mode'] == 'signup'),
-        ),
+        path: '/verify',
+        // Without an address there is nothing to verify: back to sign-in.
+        redirect: (_, state) => state.extra is VerifyArgs ? null : '/login',
+        builder: (_, state) => VerifyEmailScreen(args: state.extra! as VerifyArgs),
       ),
+      GoRoute(
+        path: '/forgot',
+        builder: (_, state) =>
+            ForgotPasswordScreen(initialEmail: state.extra is String ? state.extra! as String : ''),
+      ),
+      GoRoute(path: '/profile/edit', builder: (_, _) => const ProfileEditScreen()),
       GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
       GoRoute(
         path: '/interests',
@@ -127,7 +142,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 CustomTransitionPage<void> _fade(GoRouterState state, Widget child) => CustomTransitionPage<void>(
       key: state.pageKey,
       child: child,
-      transitionDuration: const Duration(milliseconds: 450),
+      transitionDuration: const Duration(milliseconds: 320),
       transitionsBuilder: (_, animation, _, child) => FadeTransition(
         opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
         child: child,

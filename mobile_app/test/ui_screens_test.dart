@@ -17,10 +17,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studentpulse/core/models.dart';
 import 'package:studentpulse/core/providers.dart';
 import 'package:studentpulse/core/repository.dart';
+import 'package:studentpulse/screens/auth/forgot_password_screen.dart';
+import 'package:studentpulse/screens/auth/register_screen.dart';
+import 'package:studentpulse/screens/auth/sign_in_screen.dart';
+import 'package:studentpulse/screens/auth/verify_email_screen.dart';
 import 'package:studentpulse/screens/home_screen.dart';
 import 'package:studentpulse/screens/interests_screen.dart';
 import 'package:studentpulse/screens/notifications_tab.dart';
 import 'package:studentpulse/screens/onboarding_screen.dart';
+import 'package:studentpulse/screens/profile_setup_screen.dart';
 import 'package:studentpulse/screens/splash_screen.dart';
 import 'package:studentpulse/ui/theme.dart';
 import 'package:studentpulse/ui/widgets.dart';
@@ -187,6 +192,8 @@ Future<void> _show(
   tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3;
   await tester.pumpWidget(ProviderScope(
+    // A fresh scope per render: overrides may differ between calls.
+    key: UniqueKey(),
     overrides: [
       opportunityRepositoryProvider.overrideWithValue(_SampleRepository()),
       ...overrides.cast(),
@@ -291,6 +298,66 @@ void main() {
       await _capture(tester, 'home_bottom_$name');
     });
 
+    testWidgets('sign-in fits a $name phone', (tester) async {
+      await _show(tester, const SignInScreen(), size: size);
+      expect(find.text('Welcome back'), findsOneWidget);
+      await _capture(tester, 'signin_$name');
+      await tester.ensureVisible(find.text('Sign in'));
+      await tester.tap(find.text('Sign in'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Enter your email'), findsOneWidget);
+      expect(find.text('Enter your password'), findsOneWidget);
+      await _capture(tester, 'signin_errors_$name');
+    });
+
+    testWidgets('registration fits a $name phone', (tester) async {
+      await _show(tester, const RegisterScreen(), size: size);
+      await _capture(tester, 'register_1_$name');
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'Asha Sample');
+      await tester.enterText(fields.at(1), 'student@example.com');
+      await tester.enterText(fields.at(2), 'sample-pass-1');
+      FocusManager.instance.primaryFocus?.unfocus();
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await _capture(tester, 'register_1_filled_$name');
+      await tester.ensureVisible(find.text('Continue'));
+      await tester.tap(find.text('Continue'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Tell us about you'), findsOneWidget);
+      await _capture(tester, 'register_2_$name');
+    });
+
+    testWidgets('email code fits a $name phone', (tester) async {
+      await _show(tester, const VerifyEmailScreen(args: VerifyArgs(email: 'student@example.com')),
+          size: size);
+      await _capture(tester, 'verify_$name');
+      await tester.pumpWidget(const SizedBox()); // stops the resend countdown
+    });
+
+    testWidgets('password reset fits a $name phone', (tester) async {
+      await _show(tester, const ForgotPasswordScreen(initialEmail: 'student@example.com'), size: size);
+      await _capture(tester, 'forgot_1_$name');
+    });
+
+    testWidgets('profile editing fits a $name phone', (tester) async {
+      await _show(tester, const ProfileEditScreen(), size: size,
+          overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+      expect(find.text('Edit profile'), findsOneWidget);
+      await _capture(tester, 'profile_edit_$name');
+      await tester.tap(find.text('B.Tech / B.E.'));
+      await tester.tap(find.text('3rd year'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.drag(find.byType(ListView).first, const Offset(0, -700));
+      await tester.pump(const Duration(milliseconds: 300));
+      await _capture(tester, 'profile_edit_lower_$name');
+    });
+
     testWidgets('notifications fit a $name phone', (tester) async {
       await _show(tester, const NotificationsTab(), size: size,
           overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
@@ -306,6 +373,20 @@ void main() {
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -900));
     await tester.pump(const Duration(milliseconds: 400));
     await _capture(tester, 'home_text130_middle');
+  });
+
+  testWidgets('sign-in, registration and profile survive large accessibility text', (tester) async {
+    await _show(tester, const SignInScreen(), size: const Size(360, 800), textScale: 1.3);
+    await _capture(tester, 'signin_text130');
+    await _show(tester, const RegisterScreen(), size: const Size(360, 800), textScale: 1.3);
+    await _capture(tester, 'register_text130');
+    await _show(tester, const ProfileEditScreen(), size: const Size(360, 800), textScale: 1.3,
+        overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+    await _capture(tester, 'profile_edit_text130');
+    await _show(tester, const VerifyEmailScreen(args: VerifyArgs(email: 'student@example.com')),
+        size: const Size(320, 640), textScale: 1.3);
+    await _capture(tester, 'verify_text130_small');
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('domain grid survives large accessibility text', (tester) async {

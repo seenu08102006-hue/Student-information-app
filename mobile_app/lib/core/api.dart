@@ -316,6 +316,10 @@ class ApiClient {
     int? graduationYear,
     required List<String> domains,
     required List<String> categories,
+    String degree = '',
+    String department = '',
+    String academicYear = '',
+    List<String> skills = const [],
   }) async {
     final data = await _asGuest('POST', '/auth/v1/signup', body: {
       'email': email,
@@ -326,6 +330,10 @@ class ApiClient {
         'graduation_year': graduationYear,
         'domains': domains,
         'categories': categories,
+        'degree': degree,
+        'department': department,
+        'academic_year': academicYear,
+        'skills': skills,
       },
     });
     if (data is Map && data['access_token'] != null) {
@@ -379,6 +387,10 @@ class ApiClient {
     int? graduationYear,
     List<String>? domains,
     List<String>? categories,
+    String? degree,
+    String? department,
+    String? academicYear,
+    List<String>? skills,
   }) async {
     final payload = <String, dynamic>{
       'name': ?name,
@@ -386,6 +398,10 @@ class ApiClient {
       'graduation_year': ?graduationYear,
       'domains': ?domains,
       'categories': ?categories,
+      'degree': ?degree,
+      'department': ?department,
+      'academic_year': ?academicYear,
+      'skills': ?skills,
     };
     return User.fromJson(await _rpc('sp_update_profile', {'p': payload}));
   }

@@ -235,6 +235,10 @@ class User {
     this.isPremium = false,
     this.premiumUntil,
     this.domainLimit,
+    this.degree = '',
+    this.department = '',
+    this.academicYear = '',
+    this.skills = const [],
   });
 
   /// Supabase account id (a UUID).
@@ -253,6 +257,21 @@ class User {
   /// How many study domains this account may follow. Null means unlimited.
   final int? domainLimit;
 
+  /// From the profile setup; empty until the student fills them in.
+  final String degree;
+  final String department;
+
+  /// "3rd year", "Postgraduate", ... as chosen in the app.
+  final String academicYear;
+  final List<String> skills;
+
+  /// Nothing about the student's studies yet: worth a gentle prompt.
+  bool get profileIncomplete => degree.isEmpty && academicYear.isEmpty && skills.isEmpty;
+
+  /// "B.Tech · 3rd year · Computer Science", skipping what is missing.
+  String get studySummary =>
+      [degree, academicYear, department].where((s) => s.isNotEmpty).join(' · ');
+
   factory User.fromJson(Map<String, dynamic> json) => User(
         id: '${json['id']}',
         email: (json['email'] ?? '') as String,
@@ -266,6 +285,10 @@ class User {
         isPremium: (json['is_premium'] ?? false) as bool,
         premiumUntil: json['premium_until'] as String?,
         domainLimit: json['domain_limit'] as int?,
+        degree: (json['degree'] ?? '') as String,
+        department: (json['department'] ?? '') as String,
+        academicYear: (json['academic_year'] ?? '') as String,
+        skills: List<String>.from(json['skills'] ?? const []),
       );
 
   String get displayName => name.trim().isEmpty ? email.split('@').first : name;

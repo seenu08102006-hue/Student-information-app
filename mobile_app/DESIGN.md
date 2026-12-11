@@ -75,6 +75,10 @@ Plus Jakarta Sans (bundled in `assets/fonts`, SIL Open Font License).
 | `LoadingSkeleton` | Shimmering placeholders |
 | `EmptyState` | Empty, error and "coming soon" states |
 | `AppBottomNav` | The five-tab bar |
+| `AuthScaffold`, `FormTitle`, `StepHeader` | Frame, title and step bar of the sign-in and sign-up screens |
+| `InlineAlert`, `LoadingButton` | Form messages (error, info, success); the main action with its spinner |
+| `PasswordChecklist`, `CodeField`, `ResendButton` | New-password checks; the emailed code; resend with a one-minute wait |
+| `ChoiceChipGroup`, `SkillInput` | Single choice (degree, year); free-form skills with suggestions |
 
 ## Honest data
 
@@ -125,8 +129,9 @@ the three onboarding slides once; signed-out students then reach sign-in.
 ## Phases
 
 1. Brand foundation: tokens, type, components, navigation. *(done)*
-2. Core experience: splash, onboarding, domain selection, home *(done)*;
-   sign-in, registration and profile setup restyled next.
+2. Core experience: splash, onboarding, domain selection, home, sign-in,
+   three-step registration, email code, password reset, profile setup and
+   editing. *(done)*
 3. Discovery: Explore with category, domain, date and mode filters.
 4. Information: news, research and opportunity detail screens.
 5. Personalisation: saved, notifications, profile, preference editing.

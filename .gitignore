@@ -1,5 +1,6 @@
 # --- Backend -----------------------------------------------------------
 backend/.venv/
+backend/.pgvenv/
 # The database and its token-signing secret. Never commit.
 backend/data/
 # Your own feed list (copy sources.example.json to start one).

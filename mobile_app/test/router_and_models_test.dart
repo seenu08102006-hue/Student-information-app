@@ -56,7 +56,7 @@ void main() {
       expect(redirectFor(session: signedOut, path: '/premium'), '/login');
       expect(redirectFor(session: signedOut, path: '/event/5'), '/login');
       expect(redirectFor(session: signedOut, path: '/splash'), '/login');
-      for (final ok in ['/login', '/settings', '/interests']) {
+      for (final ok in ['/login', '/register', '/verify', '/forgot', '/settings', '/interests']) {
         expect(redirectFor(session: signedOut, path: ok), isNull, reason: ok);
       }
     });
@@ -71,8 +71,11 @@ void main() {
     test('signed-in people are moved past the splash, onboarding and sign-in', () {
       expect(redirectFor(session: signedIn, path: '/splash'), '/home');
       expect(redirectFor(session: signedIn, path: '/login'), '/home');
-      expect(redirectFor(session: signedIn, path: '/welcome'), '/home');
-      for (final stay in ['/home', '/calendar', '/premium', '/event/9', '/for-you', '/notifications']) {
+      for (final done in ['/welcome', '/register', '/verify', '/forgot']) {
+        expect(redirectFor(session: signedIn, path: done), '/home', reason: done);
+      }
+      for (final stay in ['/home', '/calendar', '/premium', '/event/9', '/for-you', '/notifications',
+          '/profile/edit', '/interests']) {
         expect(redirectFor(session: signedIn, path: stay), isNull, reason: stay);
       }
     });

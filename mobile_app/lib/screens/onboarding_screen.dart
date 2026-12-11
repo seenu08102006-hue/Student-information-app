@@ -48,7 +48,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   Future<void> _finish({required bool signUp}) async {
     await ref.read(sessionProvider.notifier).markIntroSeen();
-    if (mounted) context.go(signUp ? '/login?mode=signup' : '/login');
+    if (mounted) context.go(signUp ? '/register' : '/login');
   }
 
   void _next() {

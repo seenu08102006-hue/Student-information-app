@@ -150,6 +150,7 @@ class SessionNotifier extends Notifier<SessionState> {
     int? graduationYear,
     required List<String> domains,
     required List<String> categories,
+    ProfileDetails details = const ProfileDetails(),
   }) async {
     final result = await _guestApi.register(
       email: email,
@@ -159,6 +160,10 @@ class SessionNotifier extends Notifier<SessionState> {
       graduationYear: graduationYear,
       domains: domains,
       categories: categories,
+      degree: details.degree,
+      department: details.department,
+      academicYear: details.academicYear,
+      skills: details.skills,
     );
     final session = result.session;
     if (session == null) return true;
@@ -199,6 +204,19 @@ class SessionNotifier extends Notifier<SessionState> {
 
   Future<void> refreshUser() async {
     final user = await _api.me();
+    state = state.copyWith(user: user);
+  }
+
+  /// Saves the profile setup (name, college and study details).
+  Future<void> updateDetails({required String name, required ProfileDetails details}) async {
+    final user = await _api.updateProfile(
+      name: name,
+      institution: details.institution,
+      degree: details.degree,
+      department: details.department,
+      academicYear: details.academicYear,
+      skills: details.skills,
+    );
     state = state.copyWith(user: user);
   }
 
@@ -259,6 +277,50 @@ class SessionNotifier extends Notifier<SessionState> {
 
 final sessionProvider =
     NotifierProvider<SessionNotifier, SessionState>(SessionNotifier.new);
+
+/// What the profile setup collects besides the name. All optional.
+@immutable
+class ProfileDetails {
+  const ProfileDetails({
+    this.institution = '',
+    this.degree = '',
+    this.department = '',
+    this.academicYear = '',
+    this.skills = const [],
+  });
+
+  factory ProfileDetails.of(User user) => ProfileDetails(
+        institution: user.institution,
+        degree: user.degree,
+        department: user.department,
+        academicYear: user.academicYear,
+        skills: user.skills,
+      );
+
+  final String institution;
+  final String degree;
+  final String department;
+  final String academicYear;
+  final List<String> skills;
+
+  bool get isEmpty =>
+      institution.isEmpty && degree.isEmpty && department.isEmpty && academicYear.isEmpty && skills.isEmpty;
+
+  ProfileDetails copyWith({
+    String? institution,
+    String? degree,
+    String? department,
+    String? academicYear,
+    List<String>? skills,
+  }) =>
+      ProfileDetails(
+        institution: institution ?? this.institution,
+        degree: degree ?? this.degree,
+        department: department ?? this.department,
+        academicYear: academicYear ?? this.academicYear,
+        skills: skills ?? this.skills,
+      );
+}
 
 /// A client that follows the session: new login, new client.
 final apiProvider = Provider<ApiClient>((ref) {

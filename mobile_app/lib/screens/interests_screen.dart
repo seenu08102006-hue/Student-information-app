@@ -17,6 +17,8 @@ class InterestsArgs {
         'Pick what you study. Your feed puts matching opportunities first. You can change this any time.',
     this.domainLimit,
     this.canUpgrade = false,
+    this.step,
+    this.totalSteps,
   });
 
   final Taxonomy taxonomy;
@@ -32,6 +34,10 @@ class InterestsArgs {
   /// Signed-in students can be sent to the Premium screen; someone still
   /// signing up cannot.
   final bool canUpgrade;
+
+  /// When this page is one step of registration ("Step 3 of 3").
+  final int? step;
+  final int? totalSteps;
 }
 
 typedef InterestsResult = ({List<String> domains, List<String> categories});
@@ -124,6 +130,10 @@ class _InterestsScreenState extends State<InterestsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (args.step != null && args.totalSteps != null) ...[
+                    StepHeader(step: args.step!, total: args.totalSteps!),
+                    const SizedBox(height: AppSpace.lg),
+                  ],
                   Text('Choose your domains', style: AppText.headline),
                   const SizedBox(height: 6),
                   Text(args.subtitle, style: AppText.bodySecondary),

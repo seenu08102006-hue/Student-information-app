@@ -167,6 +167,13 @@ class HomeTab extends ConsumerWidget {
                   ),
                 ),
               ),
+              if (user != null && user.profileIncomplete)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(AppSpace.screen, AppSpace.md, AppSpace.screen, 0),
+                    child: _CompleteProfileCard(onTap: () => context.push('/profile/edit')),
+                  ),
+                ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(AppSpace.screen, AppSpace.md, AppSpace.screen, 0),
@@ -270,6 +277,52 @@ class HomeTab extends ConsumerWidget {
 }
 
 const _sectionGap = SliverToBoxAdapter(child: SizedBox(height: 28));
+
+/// Shown until the student adds a degree, year or skills.
+class _CompleteProfileCard extends StatelessWidget {
+  const _CompleteProfileCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.lightPurple,
+      borderRadius: AppRadii.card,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: AppRadii.card,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                child: const Icon(Icons.school_rounded, color: AppColors.purple, size: 21),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Complete your profile',
+                        style: AppText.label.copyWith(color: AppColors.navy, fontSize: 14)),
+                    const SizedBox(height: 2),
+                    Text('Add your degree, year and skills. It takes a minute.',
+                        style: AppText.caption.copyWith(color: AppColors.textSecondary)),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: AppColors.purple),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _Header extends ConsumerWidget {
   const _Header({required this.user, required this.onNotifications, required this.onProfile});

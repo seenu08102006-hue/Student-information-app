@@ -88,6 +88,30 @@ void main() {
     });
   });
 
+  group('profile details', () {
+    test('are read from the server and summarised', () {
+      final user = User.fromJson({
+        'id': 'u1',
+        'email': 'student@example.com',
+        'degree': 'B.Tech / B.E.',
+        'academic_year': '3rd year',
+        'department': 'Computer Science',
+        'skills': ['Python', 'Flutter'],
+      });
+      expect(user.studySummary, 'B.Tech / B.E. · 3rd year · Computer Science');
+      expect(user.skills, ['Python', 'Flutter']);
+      expect(user.profileIncomplete, isFalse);
+    });
+
+    test('an older server without them means an incomplete profile, not a crash', () {
+      final user = _user();
+      expect(user.degree, '');
+      expect(user.skills, isEmpty);
+      expect(user.studySummary, '');
+      expect(user.profileIncomplete, isTrue);
+    });
+  });
+
   test('greeting follows the time of day', () {
     expect(greetingFor(DateTime(2026, 1, 1, 8)), 'Good morning');
     expect(greetingFor(DateTime(2026, 1, 1, 13)), 'Good afternoon');

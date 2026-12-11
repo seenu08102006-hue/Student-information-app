@@ -304,6 +304,11 @@ void main() {
         'graduation_year': 2027,
         'domains': ['ai'],
         'categories': ['hackathon'],
+        // Profile setup is optional: empty unless the student filled it in.
+        'degree': '',
+        'department': '',
+        'academic_year': '',
+        'skills': <String>[],
       });
     });
 

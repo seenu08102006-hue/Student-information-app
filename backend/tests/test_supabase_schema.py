@@ -40,6 +40,7 @@ EVENT_KEYS = {
 }
 USER_KEYS = {
     "id", "email", "name", "institution", "graduation_year", "domains", "categories",
+    "degree", "department", "academic_year", "skills",
     "created_at", "role", "is_premium", "premium_until", "domain_limit",
 }
 
@@ -171,9 +172,14 @@ def test_helpers_are_not_callable_from_the_api(conn):
 
 def test_signup_metadata_becomes_a_clean_profile(conn):
     user = _signup(conn, "a@example.com", name="Asha", institution="IIT", graduation_year="2027",
-                   domains=["ai", "bogus", "cse", "ai", "ece", "mech"], categories=["hackathon", "nope"])
+                   domains=["ai", "bogus", "cse", "ai", "ece", "mech"], categories=["hackathon", "nope"],
+                   degree=" B.Tech ", department="Computer Science", academic_year="3rd year",
+                   skills=["Python", " python ", "", "Flutter", "x" * 60])
     me = _as(conn, user, "select public.sp_me()")
     assert set(me) == USER_KEYS
+    assert me["degree"] == "B.Tech" and me["department"] == "Computer Science"
+    assert me["academic_year"] == "3rd year"
+    assert me["skills"] == ["Python", "Flutter", "x" * 40]  # trimmed, repeats in any case dropped
     assert me["id"] == user and me["email"] == "a@example.com"
     assert me["name"] == "Asha" and me["graduation_year"] == 2027
     assert me["domains"] == ["ai", "cse", "ece"]  # unknown and duplicates dropped, free limit kept
@@ -182,9 +188,10 @@ def test_signup_metadata_becomes_a_clean_profile(conn):
 
 
 def test_bad_signup_metadata_never_blocks_the_account(conn):
-    user = _signup(conn, "b@example.com", graduation_year="not a year", domains="ai")
+    user = _signup(conn, "b@example.com", graduation_year="not a year", domains="ai", skills="python")
     me = _as(conn, user, "select public.sp_me()")
     assert me["graduation_year"] is None and me["domains"] == []
+    assert me["skills"] == [] and me["degree"] == "" and me["academic_year"] == ""
 
 
 def test_update_profile_enforces_the_free_limit(conn):
@@ -195,6 +202,29 @@ def test_update_profile_enforces_the_free_limit(conn):
     with pytest.raises(errors.InvalidParameterValue, match="up to 3 study domains"):
         _as(conn, user, "select public.sp_update_profile(%s::jsonb)",
             (json.dumps({"domains": ["ai", "cse", "ece", "mechanical"]}),))
+
+
+def test_update_profile_details_and_skills(conn):
+    user = _signup(conn, "a@example.com", degree="BCA", skills=["SQL"])
+    me = _as(conn, user, "select public.sp_update_profile(%s::jsonb)",
+             (json.dumps({"degree": " B.Sc ", "department": "Physics", "academic_year": "1st year",
+                          "skills": [f"skill {i}" for i in range(25)] + ["SKILL 1"]}),))
+    assert me["degree"] == "B.Sc" and me["department"] == "Physics" and me["academic_year"] == "1st year"
+    assert me["skills"] == [f"skill {i}" for i in range(20)]  # at most 20, repeats dropped
+    # Fields that are not sent stay as they were.
+    me = _as(conn, user, "select public.sp_update_profile(%s::jsonb)", (json.dumps({"name": "Ravi"}),))
+    assert me["degree"] == "B.Sc" and len(me["skills"]) == 20
+    # A non-list leaves skills alone; an empty list clears them.
+    me = _as(conn, user, "select public.sp_update_profile(%s::jsonb)", (json.dumps({"skills": "Go"}),))
+    assert len(me["skills"]) == 20
+    me = _as(conn, user, "select public.sp_update_profile(%s::jsonb)", (json.dumps({"skills": []}),))
+    assert me["skills"] == []
+
+
+def test_skills_helper_is_not_callable_from_the_api(conn):
+    user = _signup(conn, "a@example.com")
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, user, "select public.sp_clean_skills('[\"a\"]'::jsonb)")
 
 
 def test_delete_me_removes_everything(conn):
