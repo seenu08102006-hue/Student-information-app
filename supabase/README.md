@@ -92,8 +92,9 @@ GitHub → repository → Settings → Secrets and variables → Actions:
 Then Actions → **Collect** → Run workflow. The first run creates everything and fills
 the feed. After that it runs hourly by itself.
 
-(You can do the same from your PC: `cd backend`, set `DATABASE_URL` to the URI, run
-`python -m app.cli collect-once`.)
+(Or from your PC, without putting the password anywhere: run
+`powershell -ExecutionPolicy Bypass -File supabase\setup_from_pc.ps1`. It asks for the
+Session pooler URI and, hidden, the password.)
 
 ### 6. Build the app
 
@@ -109,7 +110,8 @@ The script refuses the secret key. The APK lands in `dist\StudentPulse.apk`.
 
 - Backend tests, including `test_supabase_schema.py` (security, feed, privacy) on a
   throwaway PostgreSQL (nothing to install; see the top of the file):
-  `python testsun_on_postgres.py`. Or point `SUPABASE_TEST_PG_URL` at your own server.
+  `python tests
+un_on_postgres.py`. Or point `SUPABASE_TEST_PG_URL` at your own server.
   These use a stand-in for Supabase's `auth` schema, so they prove the SQL and its
   permissions, not Supabase itself.
 - The app against the real project, using a confirmed test account:
