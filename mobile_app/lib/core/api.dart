@@ -276,7 +276,7 @@ class ApiClient {
 
   /// Creates the account. Interests ride along as sign-up metadata and the
   /// database turns them into the profile. With email confirmation on (the
-  /// normal case) Supabase emails a 6-digit code and there is no session yet.
+  /// normal case) Supabase emails a code (6-10 digits) and there is no session yet.
   Future<SignUpResult> register({
     required String email,
     required String password,
@@ -321,7 +321,7 @@ class ApiClient {
   /// account exists, so the message never gives that away.
   Future<String> forgotPassword(String email) async {
     await _asGuest('POST', '/auth/v1/recover', body: {'email': email});
-    return 'If an account exists for that email, we sent it a 6-digit code.';
+    return 'If an account exists for that email, we sent it a code.';
   }
 
   /// Checks the reset code, sets the new password, and signs out every other

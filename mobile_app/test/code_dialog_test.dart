@@ -52,6 +52,21 @@ void main() {
     expect(await read(), '123456');
   });
 
+  testWidgets('an 8-digit Supabase code is accepted whole', (tester) async {
+    String? sent;
+    final read = await open(tester, onSubmit: (code, _) async {
+      sent = code;
+      return null;
+    });
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('code-field')), '81561486');
+    await tester.tap(find.text('Verify'));
+    await tester.pumpAndSettle();
+    expect(sent, '81561486');
+    expect(await read(), '81561486');
+  });
+
   testWidgets('short code is refused without calling the server', (tester) async {
     var calls = 0;
     await open(tester, onSubmit: (_, _) async {
@@ -64,7 +79,7 @@ void main() {
     await tester.tap(find.text('Verify'));
     await tester.pumpAndSettle();
     expect(calls, 0);
-    expect(find.text('Enter the 6-digit code from the email.'), findsOneWidget);
+    expect(find.text('Enter the whole code from the email.'), findsOneWidget);
   });
 
   testWidgets('reset mode requires a new password of 8+ characters',

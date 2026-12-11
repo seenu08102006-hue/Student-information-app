@@ -9,7 +9,7 @@ GitHub Actions (hourly)  ──collect-once──▶  Supabase PostgreSQL  ◀�
   every hour. Each run updates the schema, fetches all 15 sources, and stores new items.
   It takes about a minute.
 - **Accounts:** Supabase Auth. Passwords are stored hashed by Supabase, so nobody can
-  read them, the owner included. A sign-up must be confirmed with a 6-digit emailed code,
+  read them, the owner included. A sign-up must be confirmed with an emailed code (6-10 digits),
   and a forgotten password is reset with one.
 - **App data:** the app holds only the public anon key. Every table is locked: row level
   security is on and API access is revoked. The app can only call the `sp_*` functions
@@ -72,7 +72,7 @@ Authentication → Emails → Templates.
 Authentication → Sign In / Providers → Email:
 
 - **Confirm email: on.**
-- **Email OTP length: 6**, which the app expects.
+- **Email OTP length:** any value from 6 to 10 works (new projects default to 8); the app accepts all of them.
 - **Email OTP expiration: 600** seconds (10 minutes).
 - **Minimum password length: 8.**
 

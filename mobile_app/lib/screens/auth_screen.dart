@@ -142,7 +142,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       barrierDismissible: false,
       builder: (_) => CodeDialog(
         title: 'Check your email',
-        message: 'We sent a 6-digit code to $email to confirm it is yours. '
+        message: 'We sent a code to $email to confirm it is yours. '
             'If it is not in your inbox within a minute, check spam.',
         onSubmit: (code, _) => _attempt(() => session.verifySignupCode(email, code)),
         onResend: () => _attempt(() => api.resendSignupCode(email)),

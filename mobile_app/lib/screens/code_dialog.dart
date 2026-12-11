@@ -3,7 +3,11 @@ import 'package:flutter/services.dart';
 
 import '../ui/theme.dart';
 
-/// Asks for an emailed 6-digit code (and optionally a new password).
+/// Asks for an emailed code (and optionally a new password).
+///
+/// Codes are 6 to 10 digits: the StudentPulse server sends 6, and Supabase
+/// sends whatever the project's "Email OTP length" is (6 to 10, 8 by default
+/// on new projects).
 ///
 /// [onSubmit] checks the input with the server and returns null when it is
 /// accepted, or a message to show. [onResend] asks for a fresh code and
@@ -30,6 +34,10 @@ class CodeDialog extends StatefulWidget {
   @override
   State<CodeDialog> createState() => _CodeDialogState();
 }
+
+/// Shortest and longest emailed code the dialog accepts.
+const minCodeLength = 6;
+const maxCodeLength = 10;
 
 class _CodeDialogState extends State<CodeDialog> {
   final _code = TextEditingController();
@@ -58,8 +66,8 @@ class _CodeDialogState extends State<CodeDialog> {
 
   Future<void> _submit() async {
     final code = _code.text.trim();
-    if (code.length != 6) {
-      setState(() => _error = 'Enter the 6-digit code from the email.');
+    if (code.length < minCodeLength || code.length > maxCodeLength) {
+      setState(() => _error = 'Enter the whole code from the email.');
       return;
     }
     if (widget.askNewPassword && _password.text.length < 8) {
@@ -118,7 +126,7 @@ class _CodeDialogState extends State<CodeDialog> {
               controller: _code,
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              maxLength: 6,
+              maxLength: maxCodeLength,
               autofocus: true,
               enabled: !_busy,
               textInputAction: widget.askNewPassword
@@ -126,7 +134,7 @@ class _CodeDialogState extends State<CodeDialog> {
                   : TextInputAction.done,
               onSubmitted: widget.askNewPassword ? null : (_) => _submit(),
               onChanged: (_) => _clearMessages(),
-              decoration: const InputDecoration(labelText: '6-digit code'),
+              decoration: const InputDecoration(labelText: 'Code from the email'),
             ),
             if (widget.askNewPassword) ...[
               const SizedBox(height: 6),
