@@ -453,7 +453,10 @@ it over the old one. The release notes are your commit message.
 One-time setup:
 
 - The repository must be **public**, or phones cannot download the release.
-- Add the signing key and Supabase values to GitHub:
+- Add the signing key and Supabase values to GitHub, in one command
+  (signs in to GitHub CLI if needed, then starts the first build):
+  `powershell -ExecutionPolicy Bypass -File mobile_app\github_setup.ps1`
+  Or by hand:
   `powershell -ExecutionPolicy Bypass -File mobile_app\github_secrets.ps1`
   copies each of the 6 values in turn for you to paste.
 - **Back up `C:\Users\HP\StudentPulseKeys`.** Every update must be signed with
