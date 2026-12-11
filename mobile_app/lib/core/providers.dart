@@ -65,8 +65,11 @@ class SessionNotifier extends Notifier<SessionState> {
   @override
   SessionState build() => const SessionState();
 
-  ApiClient get _api =>
-      ApiClient(token: state.token, onSessionChanged: storeRenewedSession);
+  ApiClient get _api => ApiClient(
+        token: state.token,
+        onSessionChanged: storeRenewedSession,
+        readStoredSession: () => _storage.read(key: StoreKeys.token),
+      );
   ApiClient get _guestApi => ApiClient();
 
   /// Restore a previous session, if it is still valid.
@@ -238,6 +241,7 @@ final apiProvider = Provider<ApiClient>((ref) {
   return ApiClient(
     token: token,
     onSessionChanged: ref.read(sessionProvider.notifier).storeRenewedSession,
+    readStoredSession: () => ref.read(storageProvider).read(key: StoreKeys.token),
   );
 });
 

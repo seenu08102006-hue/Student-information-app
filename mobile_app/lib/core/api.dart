@@ -73,6 +73,7 @@ class ApiClient {
     String anonKey = defaultAnonKey,
     this.token,
     this.onSessionChanged,
+    this.readStoredSession,
     Dio? dio,
   })  : baseUrl = baseUrl.trim().replaceAll(RegExp(r'/+$'), ''),
         anonKey = anonKey.trim(),
@@ -106,6 +107,13 @@ class ApiClient {
   /// Called with the new encoded session whenever it is renewed, so the
   /// caller can store it. Refresh tokens are single-use.
   final void Function(String encoded)? onSessionChanged;
+
+  /// Reads the session as stored right now. The background check runs in
+  /// its own isolate and may renew the login while this client still holds
+  /// the old one; renewing with that spent refresh token would make Supabase
+  /// treat it as stolen and end the login. So before renewing, the client
+  /// takes up a newer stored session instead.
+  final Future<String?> Function()? readStoredSession;
 
   final Dio _dio;
   AuthSession? _session;
@@ -172,6 +180,12 @@ class ApiClient {
       _unwrap(await _raw(method, path, query: query, body: body));
 
   Future<bool> _refresh() async {
+    final stored = await _newerStoredSession();
+    if (stored != null) {
+      _session = stored;
+      onSessionChanged?.call(stored.encode());
+      if (!stored.expiresSoon) return true;
+    }
     final session = _session;
     if (session == null || session.refreshToken.isEmpty) return false;
     final response = await _raw('POST', '/auth/v1/token',
@@ -190,6 +204,22 @@ class ApiClient {
       throw ApiException('Please sign in again.', statusCode: 401);
     }
     return false;
+  }
+
+  /// The stored session when another copy of the app renewed it since this
+  /// client was made, otherwise null.
+  Future<AuthSession?> _newerStoredSession() async {
+    final read = readStoredSession;
+    if (read == null) return null;
+    String? raw;
+    try {
+      raw = await read();
+    } catch (_) {
+      return null;
+    }
+    final stored = AuthSession.decode(raw);
+    if (stored == null || stored.refreshToken.isEmpty) return null;
+    return stored.refreshToken == _session?.refreshToken ? null : stored;
   }
 
   dynamic _unwrap(Response<dynamic> response) {

@@ -296,6 +296,8 @@ class Notifications {
       token: token,
       onSessionChanged: (renewed) =>
           appStorage.write(key: StoreKeys.token, value: renewed),
+      // The open app may have renewed the login since this check started.
+      readStoredSession: () => appStorage.read(key: StoreKeys.token),
     );
     final result = await api.newForMe(afterId: int.tryParse(cursorText ?? ''));
     await appStorage.write(

@@ -65,13 +65,19 @@ final _me = {
   'domain_limit': 3,
 };
 
-(ApiClient, FakeSupabase, List<String>) _client({String? token, String key = _key}) {
+(ApiClient, FakeSupabase, List<String>) _client(
+    {String? token, String key = _key, Future<String?> Function()? stored}) {
   final fake = FakeSupabase();
   final dio = Dio(BaseOptions(baseUrl: _url, validateStatus: (_) => true));
   dio.httpClientAdapter = fake;
   final saved = <String>[];
   final api = ApiClient(
-      baseUrl: _url, anonKey: key, token: token, dio: dio, onSessionChanged: saved.add);
+      baseUrl: _url,
+      anonKey: key,
+      token: token,
+      dio: dio,
+      onSessionChanged: saved.add,
+      readStoredSession: stored);
   return (api, fake, saved);
 }
 
@@ -179,6 +185,46 @@ void main() {
       expect(user.email, 'a@example.com');
       expect(fake.paths, ['/rest/v1/rpc/sp_me', '/auth/v1/token', '/rest/v1/rpc/sp_me']);
       expect(saved, hasLength(1));
+    });
+
+    test('a login the background check already renewed is taken up, not renewed again',
+        () async {
+      // The open app still holds r1; the background check spent it and stored r2.
+      final newer = _session(access: 'bg', refresh: 'r2');
+      final (api, fake, saved) = _client(
+          token: _session(access: 'old', inSeconds: 10), stored: () async => newer);
+      fake.on('/rest/v1/rpc/sp_me', 200, _me);
+      await api.me();
+      expect(fake.paths, ['/rest/v1/rpc/sp_me'], reason: 'r1 must never be sent again');
+      expect(fake.requests.single.headers['Authorization'], 'Bearer bg');
+      expect(saved, [newer]);
+    });
+
+    test('a newer stored login that is itself expiring is renewed with its own token',
+        () async {
+      final (api, fake, saved) = _client(
+          token: _session(access: 'old', inSeconds: 10),
+          stored: () async => _session(access: 'bg', refresh: 'r2', inSeconds: 5));
+      fake.on('/auth/v1/token', 200, _authOk('new', 'r3'));
+      fake.on('/rest/v1/rpc/sp_me', 200, _me);
+      await api.me();
+      expect(fake.bodies.first, {'refresh_token': 'r2'});
+      expect(AuthSession.decode(saved.last)!.refreshToken, 'r3');
+    });
+
+    test('an unchanged or unreadable store renews as before', () async {
+      final mine = _session(access: 'old', inSeconds: 10);
+      for (final stored in <Future<String?> Function()>[
+        () async => mine,
+        () async => null,
+        () async => throw Exception('keystore'),
+      ]) {
+        final (api, fake, _) = _client(token: mine, stored: stored);
+        fake.on('/auth/v1/token', 200, _authOk('new', 'r9'));
+        fake.on('/rest/v1/rpc/sp_me', 200, _me);
+        await api.me();
+        expect(fake.bodies.first, {'refresh_token': 'r1'});
+      }
     });
 
     test('a revoked refresh token means signing in again', () async {
