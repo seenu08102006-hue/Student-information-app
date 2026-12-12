@@ -125,3 +125,23 @@ un_on_postgres.py`. Or point `SUPABASE_TEST_PG_URL` at your own server.
   every 30 minutes, make the repository public; secrets stay secret either way.
 - **Database size 500 MB.** Thousands of events use a few MB.
 - **GitHub may delay scheduled runs** at busy times, by a few minutes to longer.
+
+## Hourly collection started by Supabase
+
+GitHub's own timer (`schedule:` in collect.yml) never started for this
+repository, so Supabase starts the Collect workflow every hour instead.
+One-time setup:
+
+1. **GitHub token.** github.com/settings/personal-access-tokens/new ->
+   name `StudentSphere hourly collect`, expiration up to one year (note the
+   date: renew before it), Repository access: *Only select repositories* ->
+   this repository, Permissions -> Repository permissions -> **Actions: Read
+   and write**. Generate and copy it. It can start workflows in this one
+   repository and nothing else.
+2. **Supabase Vault.** Dashboard -> Integrations -> Vault -> *Add new secret*:
+   name `github_collect_token`, secret = the token.
+3. **Schedule.** SQL editor -> paste `supabase/hourly_trigger.sql` -> Run.
+   A Collect run appears on GitHub's Actions page within a minute.
+
+When the token expires, make a new one and update the Vault secret; nothing
+else changes.
