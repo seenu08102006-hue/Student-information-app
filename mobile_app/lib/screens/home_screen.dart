@@ -72,6 +72,7 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   final _updateGate = UpdatePromptGate();
+  bool _notificationUpdateRequested = false;
 
   @override
   void dispose() {
@@ -85,7 +86,19 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   Future<void> _offerUpdate({bool force = false}) async {
-    if (!mounted || !_updateGate.begin(DateTime.now(), force: force)) return;
+    if (!mounted) return;
+    // A notification tap can arrive while a resume-triggered fetch is already
+    // running. Keep the request so the result still opens the update dialog.
+    if (force) _notificationUpdateRequested = true;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    if (!_updateGate.begin(
+      DateTime.now(),
+      force: _notificationUpdateRequested,
+    )) {
+      return;
+    }
     try {
       ref.invalidate(updateProvider);
       final update = await ref.read(updateProvider.future);
@@ -94,12 +107,17 @@ class _AppShellState extends ConsumerState<AppShell>
           WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
         return;
       }
-      if (!_updateGate.shouldOffer(update.build, force: force)) return;
+      final requested = _notificationUpdateRequested;
+      _notificationUpdateRequested = false;
+      if (!_updateGate.shouldOffer(update.build, force: requested)) return;
       await showUpdateDialog(context, update);
     } catch (e) {
       debugPrint('Update check unavailable: $e');
     } finally {
       _updateGate.finish();
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _notificationUpdateRequested = false;
+      }
     }
   }
 
