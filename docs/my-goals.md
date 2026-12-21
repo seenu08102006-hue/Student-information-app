@@ -64,6 +64,6 @@ lock-screen message; not exact alarms. No reminders for completed/paused goals.
 Timer state is server persisted; Pomodoro alert runs while the dashboard is open.
 Manual course curriculum can be entered and used as a private local template;
 no PDF/image upload or paid platform scraping yet. No full paid course catalogue,
-assistant, quiz, intelligent adaptation, cross-app opportunity matching, advanced
+assistant, quiz, intelligent adaptation, advanced
 reports or live payment integration yet. Feature registry reserves names for
 future use. No claim of end-to-end encryption or complete provider anonymity.

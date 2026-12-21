@@ -52,7 +52,7 @@ class _GoalWizardState extends State<GoalWizard> {
     super.dispose();
   }
   Widget field(String title, TextEditingController c, {int max=500, bool numeric=false, int lines=1}) =>
-    Padding(padding:const EdgeInsets.only(top:12),child:TextField(controller:c,maxLength:max,maxLines:lines,
+    Padding(padding:const EdgeInsets.only(top:12),child:TextField(controller:c,maxLength:max,maxLines:lines,onChanged:(_)=>setState((){}),
       keyboardType:numeric?TextInputType.number:TextInputType.text,decoration:InputDecoration(labelText:title,border:const OutlineInputBorder())));
   Widget choices(String selected, List<String> values, ValueChanged<String> onChange) =>
     Wrap(spacing:8,runSpacing:6,children:values.map((v)=>ChoiceChip(label:Text(v),selected:selected==v,onSelected:(_) => setState(()=>onChange(v)))).toList());
@@ -103,6 +103,7 @@ class _GoalWizardState extends State<GoalWizard> {
       Expanded(child:ListView(padding:const EdgeInsets.all(20),children:[
         Text('Step ${_step+1} of 6',style:Theme.of(context).textTheme.labelMedium),
         const SizedBox(height:8),Text(title,style:Theme.of(context).textTheme.headlineSmall),
+        if(_error!=null)Padding(padding:const EdgeInsets.only(top:12),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
         if(_step==0)...[
           const SizedBox(height:12), TextField(onChanged:(v)=>setState(()=>_query=v.toLowerCase()),decoration:const InputDecoration(labelText:'Search domains',prefixIcon:Icon(Icons.search))),
           Wrap(spacing:8,runSpacing:6,children:goalDomains.entries.where((e)=>e.value.toLowerCase().contains(_query)||e.key==_domain).map((e)=>ChoiceChip(label:Text(e.value),selected:_domain==e.key,onSelected:(_)=>setState(()=>_domain=e.key))).toList()),
@@ -130,9 +131,9 @@ class _GoalWizardState extends State<GoalWizard> {
             const Text('Private course details stay in your account. Do not enter credentials or restricted lesson content.'),
           ],
           if(_preference=='paid'||_preference=='mixed')field('Maximum course budget (INR)',_budget,numeric:true,max:7),
-          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Use advanced AI if available'),subtitle:Text(widget.aiAllowed?'Uses your approved external processing preference.':'Available after enabling eligible AI processing in Privacy.'),value:_ai,onChanged:widget.aiAllowed?(v)=>setState(()=>_ai=v):null),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Use advanced AI if available'),subtitle:Text(widget.aiAllowed?'Uses your approved external processing preference.':'Pro and eligible external AI consent are required.'),value:_ai,onChanged:widget.aiAllowed?(v)=>setState(()=>_ai=v):null),
         ],
-        if(_error!=null)Padding(padding:const EdgeInsets.only(top:12),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+
       ])),
       Padding(padding:const EdgeInsets.all(16),child:Row(children:[
         if(_step>0)TextButton(onPressed:_busy?null:()=>setState((){_step--;_error=null;}),child:const Text('Back')),

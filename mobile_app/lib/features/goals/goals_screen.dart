@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
+import '../../core/models.dart';
 import '../../core/notifications.dart';
 import 'goal_wizard.dart';
 
@@ -21,6 +23,7 @@ class GoalsScreen extends ConsumerStatefulWidget {
 }
 class _GoalsScreenState extends ConsumerState<GoalsScreen> {
   List<Json> _goals=[];
+  List<Event> _matches=[];
   Json _activity={};
   Json _privacy={};
   String? _selected, _error;
@@ -65,10 +68,18 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       final active=list.where((g)=>g['status']!='completed');
       final chosen=ids.contains(desired)?desired:(active.isNotEmpty?active.first['id'] as String:(list.isEmpty?null:list.first['id'] as String));
       Json activity={},privacy={};
-      if(chosen!=null)activity=await api.goalActivity(chosen);
+      List<Event> matches=[];
+      if(chosen!=null){
+        activity=await api.goalActivity(chosen);
+        final goal=list.firstWhere((g)=>g['id']==chosen), domain=goal['domain'] as String;
+        const mapped={'ai':'ai','ml':'ai','deep_learning':'ai','generative_ai':'ai','agentic_ai':'ai','data_science':'data_science','web':'web','flutter':'mobile','cybersecurity':'cybersecurity','cloud':'cloud','devops':'cloud','mlops':'ai','software':'cse','dsa':'cse','python':'cse','java':'cse','design':'design','management':'management','research':'general'};
+        if(goal['status']=='active'&&mapped.containsKey(domain)){
+          try{matches=(await api.explore(domain:mapped[domain],pageSize:5)).items;}catch(_){}
+        }
+      }
       try{privacy=await api.aiPrivacy();}catch(_){}
       if(!_sameUser)return;
-      setState((){_goals=list;_selected=chosen;_activity=activity;_privacy=privacy;_error=null;_offline=false;_loading=false;});
+      setState((){_goals=list;_selected=chosen;_activity=activity;_privacy=privacy;_matches=matches;_error=null;_offline=false;_loading=false;});
       try{final storage=ref.read(storageProvider);await storage.write(key:_cache,value:jsonEncode({'items':list,'selected':chosen,'activity':activity}));if(!_sameUser)await storage.delete(key:_cache);}catch(_){}
     } catch(e) {
       if(!_sameUser)return;
@@ -120,7 +131,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       setState((){_selected=current.first['id'] as String;_day=1;_tab=0;});await _load();return;
     }
     await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>GoalWizard(
-      aiAllowed:_privacy['personalization']==true&&_privacy['adult_confirmed']==true,
+      aiAllowed:ref.read(userProvider).isPremium&&_privacy['personalization']==true&&_privacy['adult_confirmed']==true,
       onGenerate:(goal,key,ai)async{
         final result=await ref.read(apiProvider).generateGoal(goal,key,ai);
         if(!_sameUser)return;
@@ -154,7 +165,11 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
   }
   Future<void> _export()async {
     try {
-      final data={'goals':_goals,'activity':_activity,'privacy':_privacy};
+      if(_offline){_alert('Connect to export complete learning history.');return;}
+      final activity=<String,dynamic>{};
+      for(final goal in _goals){final id=goal['id'] as String;activity[id]=await ref.read(apiProvider).goalActivity(id);}
+      if(!mounted)return;
+      final data={'goals':_goals,'activity':activity,'privacy':_privacy};
       final approved=await _confirm('Copy private learning data?','Your learning data will be copied to the clipboard, where other apps may read it. Only paste it somewhere you trust.');
       if(approved){await Clipboard.setData(ClipboardData(text:const JsonEncoder.withIndent('  ').convert(data)));_alert('Learning data copied.');}
     }catch(_){_alert('Could not export data.');}
@@ -173,9 +188,12 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       Text('${g['objective']}',style:Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height:8),Text('${g['duration']} days · ${g['start_date']} to ${_days.isEmpty?'':_days.last['date']} · $status'),
       const SizedBox(height:14),LinearProgressIndicator(value:_total==0?0:(_done/_total).clamp(0.0,1.0).toDouble()),
-      const SizedBox(height:12),Row(children:[_stat('Tasks done','$_done/$_total'),_stat('Planned hours','${((plan['planned_minutes'] as num? ?? 0)/60).toStringAsFixed(1)}'),_stat('Studied hours','${(_actual/3600).toStringAsFixed(1)}')]),
+      const SizedBox(height:12),Row(children:[_stat('Tasks done','$_done/$_total'),_stat('Planned hours',((plan['planned_minutes'] as num? ?? 0)/60).toStringAsFixed(1)),_stat('Studied hours',(_actual/3600).toStringAsFixed(1))]),
       if('${plan['generation_notice']??''}'.isNotEmpty)_panel('Generation status',Text('${plan['generation_notice']}')),
       _panel('Expected outcome',Text('${plan['outcome']??''}\n${plan['scope_note']??''}')),
+      if(_matches.isNotEmpty)_panel('Related opportunities',Column(children:[
+        for(final event in _matches)ListTile(contentPadding:EdgeInsets.zero,title:Text(event.title),subtitle:Text('Matches your ${label(g)} learning domain · ${event.categoryLabel}'),trailing:const Icon(Icons.chevron_right),onTap:()=>context.push('/event/${event.id}',extra:event))
+      ])),
       _panel('Learning phases',Column(children:[for(final p in rows(plan['phases']))ListTile(contentPadding:EdgeInsets.zero,title:Text('${p['topic']}'),subtitle:Text('${p['objective']}'))])),
       if(status=='draft')FilledButton(onPressed:_busy||_offline?null:()=>_status('active'),child:const Text('Approve and activate goal')),
       if(status=='active'||status=='paused')...[
@@ -225,6 +243,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       ])),
       for(int i=0;i<tasks.length;i++)_panel('${i+1}. ${tasks[i]['title']}',Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text('${tasks[i]['duration_minutes']} min · ${_taskProgress(number,i)['state']??'not started'}'),
+        if(_taskProgress(number,i)['date']!=null)Text('Rescheduled: ${_taskProgress(number,i)['date']}'),
         if(_taskProgress(number,i)['note']!=null)Text('${_taskProgress(number,i)['note']}'),
         for(final r in rows(object(g['plan'])['resources']).where((r)=>(tasks[i]['resource_ids'] as List? ?? []).contains(r['id'])))
           TextButton(onPressed:()=>_open('${r['url']}'),child:Text('${r['title']}')),

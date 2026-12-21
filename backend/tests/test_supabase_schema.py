@@ -446,7 +446,8 @@ def test_goals_completion_timer_resources_and_permissions(conn):
 
 def test_ai_quota_atomic_and_permission_reset(conn):
     a=_signup(conn,"goal-e@example.invalid")
-    conn.execute("update sp_ai_feature_config set enabled=true where feature='goal_planner'")
+    conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
+    conn.execute("update sp_ai_feature_config set enabled=true,pro_limit=1 where feature='goal_planner'")
     def reserve(key):
         return conn.execute("select sp_ai_reserve(%s,%s,'goal_planner','mock','mock-v1',0,0,0)",(a,key)).fetchone()[0]["status"]
     first=str(uuid.uuid4())
@@ -467,7 +468,7 @@ def test_ai_quota_atomic_and_permission_reset(conn):
         with pytest.raises(errors.InsufficientPrivilege):
             _as(conn,None,"select sp_goals_list()")
     finally:
-        conn.execute("update sp_ai_feature_config set enabled=false where feature='goal_planner'")
+        conn.execute("update sp_ai_feature_config set enabled=false,pro_limit=5 where feature='goal_planner'")
 
 
 def test_goal_concurrent_creation(conn,db_url):

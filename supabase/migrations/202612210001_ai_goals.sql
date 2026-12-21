@@ -6,7 +6,7 @@ create table if not exists public.sp_ai_feature_config (
  period text not null default 'month' check(period in ('day','month'))
 );
 insert into public.sp_ai_feature_config(feature,free_limit,pro_limit,period) values
- ('goal_planner',1,5,'month'),('roadmap',1,5,'month'),('resources',0,0,'month'),
+ ('goal_planner',0,5,'month'),('roadmap',1,5,'month'),('resources',0,0,'month'),
  ('course_analysis',0,5,'month'),('assistant',5,30,'day'),('practice',0,0,'month'),
  ('quiz',2,20,'month'),('projects',0,0,'month'),('revision',0,0,'month'),
  ('skill_gap',0,0,'month'),('internship_matching',0,0,'month'),('hackathon_matching',0,0,'month'),
