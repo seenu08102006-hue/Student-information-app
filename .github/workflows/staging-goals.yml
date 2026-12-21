@@ -54,9 +54,9 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
         run: |
-          supabase functions deploy generate-roadmap --project-ref "$STAGING_REF" --no-verify-jwt --yes
-          supabase functions deploy goal-assistant --project-ref "$STAGING_REF" --no-verify-jwt --yes
           supabase secrets set AI_ENABLED=false --project-ref "$STAGING_REF"
+          supabase functions deploy generate-roadmap --project-ref "$STAGING_REF" --no-verify-jwt --use-api --yes
+          supabase functions deploy goal-assistant --project-ref "$STAGING_REF" --no-verify-jwt --use-api --yes
       - name: Verify anonymous Edge requests fail
         run: |
           for f in generate-roadmap goal-assistant; do
