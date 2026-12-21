@@ -28,6 +28,9 @@ const _newItemsNotificationId = 1001;
 const _reminderNotificationId = 1002;
 const channelId = 'opportunities'; // must match the server's FCM channel_id
 const _periodicTaskName = 'studentpulse-check';
+const _goalTaskName = 'studentsphere-goal-reminder';
+const _goalNotificationId = 1004;
+const _goalReminderKey = 'goal_reminder_last';
 const _updateTaskName = 'studentsphere-update-check';
 const _updateNotificationId = 1003;
 const _updateChannelId = 'app_updates';
@@ -88,7 +91,9 @@ void backgroundDispatcher() {
   Workmanager().executeTask((task, inputData) async {
     WidgetsFlutterBinding.ensureInitialized();
     try {
-      if (task == _updateTaskName) {
+      if (task == _goalTaskName) {
+        await Notifications.instance.checkGoalReminder();
+      } else if (task == _updateTaskName) {
         await Notifications.instance.checkForAppUpdate();
       } else {
         await Notifications.instance.checkForNew();
@@ -229,6 +234,16 @@ class Notifications {
       }
     }
 
+    if (permission) {
+      try {
+        await Workmanager().registerPeriodicTask(
+          _goalTaskName, _goalTaskName,
+          frequency: const Duration(minutes: 15),
+          constraints: Constraints(networkType: NetworkType.connected),
+          existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+        );
+      } catch (_) { /* Android may delay background work. */ }
+    }
     // Set the starting point now, so the first check does not announce the
     // whole existing database.
     if (await appStorage.read(key: StoreKeys.notifyCursor) == null) {
@@ -285,6 +300,9 @@ class Notifications {
 
   /// Stop all delivery. Used on sign-out, account deletion and the switch.
   Future<void> stop() async {
+    await Workmanager().cancelByUniqueName(_goalTaskName);
+    await cancelGoalReminder();
+    await appStorage.delete(key: _goalReminderKey);
     await Workmanager().cancelByUniqueName(_updateTaskName);
     await Workmanager().cancelByUniqueName(_periodicTaskName);
     await _tokenRefresh?.cancel();
@@ -403,6 +421,37 @@ class Notifications {
       key: StoreKeys.updateNotifiedBuild,
       value: '${update.build}',
     );
+  }
+
+  Future<void> cancelGoalReminder() async {
+    await _initLocal();
+    await _local.cancel(id: _goalNotificationId);
+  }
+
+  Future<void> checkGoalReminder() async {
+    if (!await isEnabled()) return;
+    final token = await appStorage.read(key: StoreKeys.token);
+    if (token == null || token.isEmpty) return;
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final date = '${now.year}-${two(now.month)}-${two(now.day)}';
+    final time = '${two(now.hour)}:${two(now.minute)}:00';
+    final api = ApiClient(token: token,
+      readStoredSession: () => appStorage.read(key: StoreKeys.token),
+      onSessionChanged: (renewed) => appStorage.write(key: StoreKeys.token, value: renewed));
+    final result = await api.goalReminder(date, time);
+    final key = result['key'] as String?;
+    if (result['due'] != true || key == null || await appStorage.read(key: _goalReminderKey) == key) return;
+    if (await appStorage.read(key: StoreKeys.token) == null) return;
+    await _initLocal();
+    final android = _local.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (await android?.areNotificationsEnabled() == false) return;
+    await _local.show(id: _goalNotificationId, title: 'Study reminder',
+      body: 'You have a learning session planned. Open StudentSphere when ready.',
+      payload: 'goals', notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails('goal_reminders', 'Study reminders',
+          importance: Importance.defaultImportance, priority: Priority.defaultPriority)));
+    await appStorage.write(key: _goalReminderKey, value: key);
   }
 
   /// A sample built from a real item, so a student can confirm notifications

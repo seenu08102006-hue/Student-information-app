@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/models.dart';
+import 'features/goals/goals_screen.dart';
 import 'core/providers.dart';
 import 'screens/auth/forgot_password_screen.dart';
 import 'screens/auth/register_screen.dart';
@@ -98,6 +99,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/interests',
         builder: (_, state) => InterestsScreen(args: state.extra! as InterestsArgs),
       ),
+      GoRoute(path: '/goals', builder: (_, _) => const GoalsScreen()),
       GoRoute(path: '/premium', builder: (_, _) => const PremiumScreen()),
       GoRoute(path: '/for-you', builder: (_, _) => const ForYouScreen()),
       GoRoute(path: '/calendar', builder: (_, _) => const CalendarTab()),

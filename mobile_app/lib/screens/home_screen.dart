@@ -130,6 +130,8 @@ class _AppShellState extends ConsumerState<AppShell>
 
     if (payload == 'app-update') {
       _offerUpdate(force: true);
+    } else if (payload == 'goals') {
+      context.push('/goals');
     } else if (payload.startsWith('event:')) {
       final id = int.tryParse(payload.substring('event:'.length));
       widget.navigationShell.goBranch(Tabs.home);

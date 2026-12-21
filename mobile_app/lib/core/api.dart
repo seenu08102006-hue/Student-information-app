@@ -346,6 +346,32 @@ class ApiClient {
     return Map<String, dynamic>.from(result as Map);
   }
 
+  // My Goals uses the existing authenticated request/refresh path.
+  Future<Map<String, dynamic>> goals() => _rpc('sp_goals_list');
+  Future<Map<String, dynamic>> generateGoal(Map<String, dynamic> goal, String key, bool useAi) async =>
+      Map<String, dynamic>.from(await _asUser('POST', '/functions/v1/generate-roadmap',
+        body: {'goal': goal, 'request_key': key, 'use_ai': useAi}) as Map);
+  Future<void> goalStatus(String id, String status) async {
+    await _rpc('sp_goal_status', {'p_goal': id, 'p_status': status});
+  }
+  Future<void> deleteGoal(String id) async {
+    await _rpc('sp_goal_delete', {'p_goal': id});
+  }
+  Future<void> goalTask(String id, int day, int task, String state, {String? date, String note = ''}) async {
+    await _rpc('sp_goal_task_state', {'p_goal': id, 'p_day': day, 'p_task': task,
+      'p_state': state, 'p_date': date, 'p_note': note});
+  }
+  Future<Map<String, dynamic>> goalActivity(String id) => _rpc('sp_goal_activity', {'p_goal': id});
+  Future<Map<String, dynamic>> goalTimer(String id, int day, int task, String action, {int seconds = 0}) =>
+      _rpc('sp_goal_timer', {'p_goal': id, 'p_day': day, 'p_task': task, 'p_action': action, 'p_seconds': seconds});
+  Future<Map<String, dynamic>> goalResource(String id, String action, {String? resourceId, Map<String, dynamic> data = const {}}) =>
+      _rpc('sp_goal_resource', {'p_goal': id, 'p_action': action, 'p_id': resourceId, 'p_data': data});
+  Future<Map<String, dynamic>> goalReminder(String date, String time) => _rpc('sp_goal_reminder', {'p_date':date, 'p_time':time});
+  Future<Map<String, dynamic>> aiPrivacy() => _rpc('sp_ai_privacy_get');
+  Future<void> setAiPrivacy(String? provider, bool adult, bool personalization) async {
+    await _rpc('sp_ai_privacy_set', {'p_provider': provider, 'p_adult': adult, 'p_personalization': personalization});
+  }
+
   AuthSession _sessionFrom(dynamic data) {
     if (data is! Map || data['access_token'] == null) {
       throw ApiException('Unexpected answer from the server. Try again.');

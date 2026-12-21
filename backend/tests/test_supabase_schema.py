@@ -378,3 +378,107 @@ def test_filtered_saved_is_private_and_paginated(conn):
     assert _as(conn, other, "select public.sp_saved_filtered(p_category => 'hackathon')")["items"] == []
     with pytest.raises(errors.InsufficientPrivilege):
         _as(conn, None, "select public.sp_saved_filtered()")
+
+
+def _create_goal(conn, uid, days=4, key=None):
+    key = key or str(uuid.uuid4())
+    goal = {"domain":"python","objective":"Learn Python","duration":days,"daily_minutes":60,
+            "start_date":"2026-12-21","reminder":"09:00"}
+    plan = {"days":[{"day_number":i+1,"tasks":[{"title":"Practice","type":"project" if i==days-1 else "practice","duration_minutes":60}]} for i in range(days)]}
+    return conn.execute("select sp_goal_create(%s,%s,%s::jsonb,%s::jsonb,'template')",
+                        (uid,key,json.dumps(goal),json.dumps(plan))).fetchone()[0]
+
+
+def test_goals_privacy_and_lifecycle(conn):
+    a,b = _signup(conn,"goal-a@example.invalid"),_signup(conn,"goal-b@example.invalid")
+    g=_create_goal(conn,a,365)
+    gid=g["id"]
+    assert g["status"]=="draft"
+    assert len(g["plan"]["days"])==365
+    assert _as(conn,b,"select sp_goals_list()")["items"]==[]
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,b,"select sp_goal_status(%s,'active')",(gid,))
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select sp_goal_create(%s,%s,'{}','{}','template')",(a,str(uuid.uuid4())))
+    _as(conn,a,"select sp_goal_status(%s,'active')",(gid,))
+    _as(conn,a,"select sp_goal_task_state(%s,365,0,'completed',null,'late day first')",(gid,))
+    assert _as(conn,a,"select sp_goals_list()")["items"][0]["progress"][0]["day"]==365
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,b,"select sp_goal_task_state(%s,1,0,'completed',null,'')",(gid,))
+    with pytest.raises(errors.UniqueViolation):
+        _create_goal(conn,a)
+    _as(conn,a,"select sp_goal_status(%s,'paused')",(gid,))
+    with pytest.raises(errors.UniqueViolation):
+        _create_goal(conn,a)
+    _as(conn,a,"select sp_goal_status(%s,'active')",(gid,))
+    with pytest.raises(errors.RaiseException):
+        _as(conn,a,"select sp_goal_status(%s,'completed')",(gid,))
+    _as(conn,b,"select sp_goal_delete(%s)",(gid,))
+    assert len(_as(conn,a,"select sp_goals_list()")["items"])==1
+    _as(conn,a,"select sp_goal_delete(%s)",(gid,))
+    assert _as(conn,a,"select sp_goals_list()")["items"]==[]
+    assert _create_goal(conn,a)["duration"]==4
+
+
+def test_goals_completion_timer_resources_and_permissions(conn):
+    a,b = _signup(conn,"goal-c@example.invalid"),_signup(conn,"goal-d@example.invalid")
+    gid=_create_goal(conn,a)["id"]
+    _as(conn,a,"select sp_goal_status(%s,'active')",(gid,))
+    _as(conn,a,"select sp_goal_timer(%s,1,0,'start',0)",(gid,))
+    _as(conn,a,"select sp_goal_timer(%s,1,0,'pause',0)",(gid,))
+    _as(conn,a,"select sp_goal_timer(%s,1,0,'resume',0)",(gid,))
+    _as(conn,a,"select sp_goal_timer(%s,1,0,'stop',0)",(gid,))
+    _as(conn,a,"select sp_goal_timer(%s,2,0,'manual',120)",(gid,))
+    for day in (4,2,1,3):
+        _as(conn,a,"select sp_goal_task_state(%s,%s,0,'completed',null,'')",(gid,day))
+    _as(conn,a,"select sp_goal_status(%s,'completed')",(gid,))
+    assert _create_goal(conn,a)["status"]=="draft"
+    assert len(_as(conn,a,"select sp_goals_list()")["items"])==2
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,b,"select sp_goal_activity(%s)",(gid,))
+    assert len(_as(conn,a,"select sp_goal_activity(%s)",(gid,))["sessions"])==2
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select count(*) from sp_goals")
+    conn.execute("delete from auth.users where id=%s",(a,))
+    assert conn.execute("select count(*) from sp_goals where user_id=%s",(a,)).fetchone()[0]==0
+    assert conn.execute("select count(*) from sp_goal_sessions where goal_id=%s",(gid,)).fetchone()[0]==0
+
+
+def test_ai_quota_atomic_and_permission_reset(conn):
+    a=_signup(conn,"goal-e@example.invalid")
+    conn.execute("update sp_ai_feature_config set enabled=true where feature='goal_planner'")
+    def reserve(key):
+        return conn.execute("select sp_ai_reserve(%s,%s,'goal_planner','mock','mock-v1',0,0,0)",(a,key)).fetchone()[0]["status"]
+    first=str(uuid.uuid4())
+    try:
+        assert reserve(first)=="reserved"
+        assert reserve(first)=="pending"
+        assert reserve(str(uuid.uuid4()))=="busy"
+        conn.execute("select sp_ai_finish(%s,%s,true,10,20)",(a,first))
+        assert reserve(str(uuid.uuid4()))=="quota"
+        # Reapply exactly as hourly collection does, then check client grants.
+        repo=BACKEND.parent
+        conn.execute((repo/"supabase/schema.sql").read_text())
+        for migration in sorted((repo/"supabase/migrations").glob("*.sql")):
+            conn.execute(migration.read_text())
+        assert _as(conn,a,"select sp_goals_list()")["items"]==[]
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn,a,"select sp_ai_reserve(%s,%s,'goal_planner','mock','mock-v1',0,0,0)",(a,str(uuid.uuid4())))
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn,None,"select sp_goals_list()")
+    finally:
+        conn.execute("update sp_ai_feature_config set enabled=false where feature='goal_planner'")
+
+
+def test_goal_concurrent_creation(conn,db_url):
+    from concurrent.futures import ThreadPoolExecutor
+    a = _signup(conn,"goal-race@example.invalid")
+    def create():
+        with psycopg.connect(db_url,autocommit=True) as c:
+            try:
+                _create_goal(c,a)
+                return True
+            except errors.UniqueViolation:
+                return False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _:create(),range(2)))==[False,True]
