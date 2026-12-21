@@ -47,8 +47,18 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+        env:
+          SCREENSHOT_DIR: ${{ runner.temp }}/studentsphere-ui
+      - name: Save review screen captures (sample data only)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudentSphere-UI-Samples
+          path: ${{ runner.temp }}/studentsphere-ui
+          if-no-files-found: error
+          retention-days: 14
       # Compile native Android code during review without release signing,
-      # publishing, or production credentials.
+      # publishing, or privileged credentials.
       - uses: actions/setup-java@v4
         if: github.event_name == 'pull_request'
         with:
@@ -56,7 +66,20 @@ jobs:
           java-version: "21"
       - name: Compile review APK
         if: github.event_name == 'pull_request'
-        run: flutter build apk --debug
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          # These are public app configuration values, never service-role keys.
+          flutter build apk --debug "--dart-define=SUPABASE_URL=$SUPABASE_URL" "--dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+      - name: Save debug APK (not an update to production)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudentSphere-Review-Debug-APK
+          path: mobile_app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
 
   build-apk:
     needs: check

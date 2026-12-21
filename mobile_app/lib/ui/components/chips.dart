@@ -30,6 +30,7 @@ class CategoryChip extends StatelessWidget {
       child: AnimatedContainer(
         duration: AppMotion.fast,
         curve: AppMotion.curve,
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
         decoration: BoxDecoration(
           color: selected ? AppColors.lightPurple : AppColors.surface,
           borderRadius: BorderRadius.circular(AppRadii.pill),
@@ -48,6 +49,7 @@ class CategoryChip extends StatelessWidget {
               // The horizontal tab rail gives each chip a 48 dp target.
               child: Row(
                 mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   if (showCheck && selected) ...[
                     const Icon(
@@ -155,6 +157,7 @@ class CategoryShortcut extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,

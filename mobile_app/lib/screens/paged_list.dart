@@ -129,6 +129,7 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
   }
 
   Future<void> _loadMore() async {
+    if (_loading || _loadingMore || !_hasMore || _error != null) return;
     final generation = _generation;
     setState(() {
       _loadingMore = true;
@@ -198,7 +199,7 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    if (_loading && _items.isEmpty) {
       return const SingleChildScrollView(
         physics: NeverScrollableScrollPhysics(),
         padding: EdgeInsets.only(top: 8),
@@ -248,7 +249,7 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
         padding: const EdgeInsets.only(top: 8, bottom: 24),
         itemCount:
             _items.length +
-            (_hasMore && _error == null ? 1 : 0) +
+            (_hasMore && _error == null && !_loading ? 1 : 0) +
             (_error != null ? 1 : 0),
         itemBuilder: (context, index) {
           if (_error != null && index == 0) {
@@ -274,11 +275,11 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
           }
           final itemIndex = index - (_error != null ? 1 : 0);
           if (itemIndex >= _items.length) {
-            if (_pageFailed) {
+            if (!_loadingMore) {
               return Center(
                 child: TextButton(
                   onPressed: _loadMore,
-                  child: const Text('Retry loading more'),
+                  child: Text(_pageFailed ? 'Retry loading more' : 'Load more'),
                 ),
               );
             }
