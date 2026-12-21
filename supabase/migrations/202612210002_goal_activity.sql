@@ -20,15 +20,19 @@ begin
  if not exists(select 1 from sp_goals where id=p_goal and user_id=public.sp_uid()) then raise exception 'Unknown goal' using errcode='42501'; end if;
  return jsonb_build_object('sessions',coalesce((select jsonb_agg(to_jsonb(s) order by created_at desc) from sp_goal_sessions s where goal_id=p_goal),'[]'::jsonb),'resources',coalesce((select jsonb_agg(to_jsonb(r) order by title) from sp_goal_resources r where goal_id=p_goal),'[]'::jsonb));
 end $$;
+-- Reopening a task must not discard its private notes.
+alter table public.sp_goal_progress drop constraint if exists sp_goal_progress_state_check;
+alter table public.sp_goal_progress add constraint sp_goal_progress_state_check check(state in ('not_started','completed','skipped','in_progress','rescheduled'));
 create or replace function public.sp_goal_task_state(p_goal uuid,p_day integer,p_task integer,p_state text,p_date date,p_note text)
 returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
 declare g sp_goals;
 begin
  select * into g from sp_goals where id=p_goal and user_id=public.sp_uid() and status in ('active','paused') for update;
  if not found or p_day<1 or p_day>g.duration or p_task<0 or p_task>=jsonb_array_length(g.plan->'days'->(p_day-1)->'tasks') then raise exception 'Unknown goal or task' using errcode='42501'; end if;
- if p_state='not_started' then delete from sp_goal_progress where goal_id=p_goal and day_number=p_day and task_index=p_task;
- elsif p_state in ('completed','skipped','in_progress','rescheduled') then
- insert into sp_goal_progress(goal_id,day_number,task_index,state,scheduled_date,note) values(p_goal,p_day,p_task,p_state,p_date,coalesce(p_note,''))
+ if p_state='skipped' and g.plan->'days'->(p_day-1)->'tasks'->p_task->>'type'='project' then raise exception 'The final project is required'; end if;
+ if p_state='rescheduled' and p_date is null then raise exception 'Choose a new date'; end if;
+ if p_state in ('not_started','completed','skipped','in_progress','rescheduled') then
+ insert into sp_goal_progress(goal_id,day_number,task_index,state,scheduled_date,note) values(p_goal,p_day,p_task,p_state,case when p_state='rescheduled' then p_date else null end,coalesce(p_note,''))
  on conflict(goal_id,day_number,task_index) do update set state=excluded.state,scheduled_date=excluded.scheduled_date,note=excluded.note,completed_at=now();
  else raise exception 'Invalid task state'; end if;
  return '{"ok":true}';
@@ -90,17 +94,20 @@ notify pgrst,'reload schema';
 -- Device local wall clock is used only for reminder scheduling, never auth.
 create or replace function public.sp_goal_reminder(p_date date,p_time time)
 returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
-declare g sp_goals; d jsonb; n integer; pending integer; reminder time;
+declare g sp_goals; n integer; pending integer; reminder time;
 begin
  select * into g from sp_goals where user_id=public.sp_uid() and status='active';
  if not found or coalesce(g.preferences->>'reminder','')='' then return '{"due":false}'; end if;
  reminder:=(g.preferences->>'reminder')::time;
  if p_time<reminder or extract(epoch from p_time)-extract(epoch from reminder)>5400 then return '{"due":false}'; end if;
  n:=p_date-g.start_date+1;
- if n<1 or n>g.duration then return '{"due":false}'; end if;
- d:=g.plan->'days'->(n-1);
- select count(*) into pending from jsonb_array_elements(d->'tasks') with ordinality t(task,idx)
- where not exists(select 1 from sp_goal_progress p where p.goal_id=g.id and p.day_number=n and p.task_index=t.idx-1 and (p.state in ('completed','skipped') or (p.state='rescheduled' and p.scheduled_date<>p_date)));
+ select count(*) into pending
+ from jsonb_array_elements(g.plan->'days') with ordinality days(day,day_idx)
+ cross join lateral jsonb_array_elements(days.day->'tasks') with ordinality t(task,idx)
+ left join sp_goal_progress p on p.goal_id=g.id and p.day_number=days.day_idx and p.task_index=t.idx-1
+ where coalesce(p.state,'not_started') not in ('completed','skipped')
+ and ((p.state='rescheduled' and p.scheduled_date=p_date) or
+      (coalesce(p.state,'not_started')<>'rescheduled' and days.day_idx=n));
  return jsonb_build_object('due',pending>0,'key',g.id::text || ':' || p_date::text);
 end $$;
 revoke all on function public.sp_goal_reminder(date,time) from public,anon,authenticated;

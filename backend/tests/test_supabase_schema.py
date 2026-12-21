@@ -424,6 +424,13 @@ def test_goals_completion_timer_resources_and_permissions(conn):
     a,b = _signup(conn,"goal-c@example.invalid"),_signup(conn,"goal-d@example.invalid")
     gid=_create_goal(conn,a)["id"]
     _as(conn,a,"select sp_goal_status(%s,'active')",(gid,))
+    _as(conn,a,"select sp_goal_task_state(%s,1,0,'not_started',null,'Keep this note')",(gid,))
+    assert _as(conn,a,"select sp_goals_list()")["items"][0]["progress"][0]["note"]=="Keep this note"
+    _as(conn,a,"select sp_goal_task_state(%s,1,0,'rescheduled','2026-12-26','Keep this note')",(gid,))
+    assert not _as(conn,a,"select sp_goal_reminder('2026-12-21','09:00')")["due"]
+    assert _as(conn,a,"select sp_goal_reminder('2026-12-26','09:00')")["due"]
+    with pytest.raises(errors.RaiseException):
+        _as(conn,a,"select sp_goal_task_state(%s,4,0,'skipped',null,'')",(gid,))
     _as(conn,a,"select sp_goal_timer(%s,1,0,'start',0)",(gid,))
     _as(conn,a,"select sp_goal_timer(%s,1,0,'pause',0)",(gid,))
     _as(conn,a,"select sp_goal_timer(%s,1,0,'resume',0)",(gid,))

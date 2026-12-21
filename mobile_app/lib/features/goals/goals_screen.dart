@@ -204,12 +204,12 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       TextButton.icon(onPressed:_busy||_offline?null:_delete,icon:const Icon(Icons.delete_outline),label:const Text('Delete goal')),
     ]);
   }
-  Future<void> _editTask(int day,int task,Json previous)async{
+  Future<void> _editTask(int day,int task,Json previous,{required bool isProject})async{
     String state=previous['state'] as String? ?? 'not_started';
     String? date=previous['date'] as String?;
     final notes=TextEditingController(text:previous['note'] as String? ?? '');
     final save=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(title:const Text('Task progress'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      for(final v in ['not_started','in_progress','completed','skipped','rescheduled'])ListTile(dense:true,leading:Icon(state==v?Icons.radio_button_checked:Icons.radio_button_unchecked),title:Text(v.replaceAll('_',' ')),onTap:()=>local(()=>state=v)),
+      for(final v in ['not_started','in_progress','completed',if(!isProject)'skipped','rescheduled'])ListTile(dense:true,leading:Icon(state==v?Icons.radio_button_checked:Icons.radio_button_unchecked),title:Text(v.replaceAll('_',' ')),onTap:()=>local(()=>state=v)),
       if(state=='rescheduled')TextButton(onPressed:()async{final picked=await showDatePicker(context:ctx,initialDate:DateTime.now(),firstDate:DateTime.now().subtract(const Duration(days:365)),lastDate:DateTime.now().add(const Duration(days:730)));if(picked!=null)local(()=>date=goalDate(picked));},child:Text(date??'Choose new date')),
       TextField(controller:notes,maxLength:4000,maxLines:3,decoration:const InputDecoration(labelText:'Private notes')),
     ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:state=='rescheduled'&&date==null?null:()=>Navigator.pop(ctx,true),child:const Text('Save'))])));
@@ -224,6 +224,13 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
     final c=TextEditingController();
     final minutes=await showDialog<int>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Log study minutes'),content:TextField(controller:c,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Minutes (1–1440)')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,int.tryParse(c.text)),child:const Text('Log'))]));
     c.dispose();if(minutes!=null&&minutes>=1&&minutes<=1440&&mounted)await _timer(day,task,'manual',seconds:minutes*60);
+  }
+  String _taskState(int day,int index,String scheduled){
+    final progress=_taskProgress(day,index);
+    final state=progress['state'] as String? ?? 'not_started';
+    final date=progress['date'] as String? ?? scheduled;
+    if(!['completed','skipped'].contains(state)&&date.compareTo(goalDate(DateTime.now()))<0)return 'overdue';
+    return state.replaceAll('_',' ');
   }
   Widget _daily(Json g){
     if(_days.isEmpty)return const Text('No scheduled days.');
@@ -242,13 +249,13 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
         Wrap(spacing:8,children:[OutlinedButton(onPressed:canTime?()=>_timer(running['day_number'] as int,running['task_index'] as int,running['running_since']==null?'resume':'pause'):null,child:Text(running['running_since']==null?'Resume':'Pause')),FilledButton(onPressed:canTime?()=>_timer(running['day_number'] as int,running['task_index'] as int,'stop'):null,child:const Text('Stop'))])
       ])),
       for(int i=0;i<tasks.length;i++)_panel('${i+1}. ${tasks[i]['title']}',Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('${tasks[i]['duration_minutes']} min · ${_taskProgress(number,i)['state']??'not started'}'),
+        Text('${tasks[i]['duration_minutes']} min · ${_taskState(number,i,selected['date'] as String)}'),
         if(_taskProgress(number,i)['date']!=null)Text('Rescheduled: ${_taskProgress(number,i)['date']}'),
         if(_taskProgress(number,i)['note']!=null)Text('${_taskProgress(number,i)['note']}'),
         for(final r in rows(object(g['plan'])['resources']).where((r)=>(tasks[i]['resource_ids'] as List? ?? []).contains(r['id'])))
           TextButton(onPressed:()=>_open('${r['url']}'),child:Text('${r['title']}')),
         Wrap(spacing:8,children:[
-          OutlinedButton(onPressed:canEdit?()=>_editTask(number,i,_taskProgress(number,i)):null,child:const Text('Task status')),
+          OutlinedButton(onPressed:canEdit?()=>_editTask(number,i,_taskProgress(number,i),isProject:tasks[i]['type']=='project'):null,child:const Text('Task status')),
           if(canTime&&running==null)TextButton(onPressed:()=>_timer(number,i,'start'),child:const Text('Start timer')),
           if(canTime)TextButton(onPressed:()=>_manual(number,i),child:const Text('Log time')),
         ])
