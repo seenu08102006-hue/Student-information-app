@@ -80,9 +80,39 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
-          flutter build apk --debug "--dart-define=SUPABASE_URL=$STAGING_URL" "--dart-define=SUPABASE_ANON_KEY=$STAGING_KEY" "--dart-define=UPDATE_MANIFEST_URL="
+          flutter build apk --release --split-per-abi "--dart-define=SUPABASE_URL=$STAGING_URL" "--dart-define=SUPABASE_ANON_KEY=$STAGING_KEY" "--dart-define=UPDATE_MANIFEST_URL="
+      - name: Verify optimized APKs and report sizes
+        working-directory: mobile_app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import os
+          root = Path("build/app/outputs/flutter-apk")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("### Optimized staging APKs\n\n| Architecture | APK size (MB) |\n|---|---:|\n")
+              for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+                  apk = root / f"app-{abi}-release.apk"
+                  with ZipFile(apk) as z:
+                      assert z.testzip() is None, f"Corrupt APK: {apk.name}"
+                      names = set(z.namelist())
+                      assert f"lib/{abi}/libflutter.so" in names
+                      assert f"lib/{abi}/libapp.so" in names
+                      assert {n.split("/")[1] for n in names if n.startswith("lib/") and n.endswith(".so")} == {abi}
+                  summary.write(f"| {abi} | {apk.stat().st_size / 1_000_000:.2f} |\n")
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: StudentSphere-Staging-APK
-          path: mobile_app/build/app/outputs/flutter-apk/app-debug.apk
+          name: StudentSphere-Staging-ARM64-APK
+          path: mobile_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudentSphere-Staging-ARM32-APK
+          path: mobile_app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudentSphere-Staging-X86-64-APK
+          path: mobile_app/build/app/outputs/flutter-apk/app-x86_64-release.apk
           if-no-files-found: error
