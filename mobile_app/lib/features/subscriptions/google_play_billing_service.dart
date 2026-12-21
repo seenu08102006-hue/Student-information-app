@@ -15,6 +15,8 @@ const playProductId='studentsphere_pro';
 // Not enabled in sideload/staging builds unless an explicit Play test build
 // is prepared. The backend independently verifies all purchase tokens.
 const playBillingBuild=bool.fromEnvironment('PLAY_BILLING_ENABLED',defaultValue:false);
+const privacyPolicyUrl=String.fromEnvironment('PRIVACY_POLICY_URL');
+const subscriptionTermsUrl=String.fromEnvironment('SUBSCRIPTION_TERMS_URL');
 
 class GooglePlayBillingService extends ChangeNotifier {
   GooglePlayBillingService(this._api,this._user,this.entitlements,this._refreshProfile);
@@ -31,6 +33,7 @@ class GooglePlayBillingService extends ChangeNotifier {
   String? message;
 
   bool get enabled=>playBillingBuild && available && _user()!=null &&
+      Uri.tryParse(privacyPolicyUrl)?.scheme=='https' && Uri.tryParse(subscriptionTermsUrl)?.scheme=='https' &&
       (entitlements.snapshot?.status.paymentsEnabled??false) &&
       (entitlements.snapshot?.isFresh(DateTime.now())??false);
   bool get hasVerifiedDevicePurchase=>_verifiedOwner==_user()&&_verifiedPurchase!=null;
@@ -133,7 +136,7 @@ class GooglePlayBillingService extends ChangeNotifier {
         if(owner!=_user())continue;
         final raw=result['status'];
         if(raw is Map)entitlements.accept(owner,Map<String,dynamic>.from(raw));
-        if(result['acknowledged']==true && ['active','grace','canceled'].contains(result['result']) && p is GooglePlayPurchaseDetails){
+        if(result['acknowledged']==true && entitlements.isPro() && ['active','grace','canceled'].contains(result['result']) && p is GooglePlayPurchaseDetails){
           _verifiedPurchase=p;_verifiedOwner=owner;
         }
         // Android acknowledgement is done ONLY on the verified backend.

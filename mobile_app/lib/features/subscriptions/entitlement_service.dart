@@ -82,7 +82,7 @@ class FeatureEntitlementService extends ChangeNotifier {
       final api=_api();
       if(reverify) {
         final result=await api.refreshPlaySubscription();
-        if(result['status'] is Map) {
+        if(generation==_generation&&result['status'] is Map) {
           accept(user,Map<String,dynamic>.from(result['status'] as Map));
           if((result['failed'] as num? ?? 0)>0)error='Some purchases could not be reverified. Try again.';
         }

@@ -690,6 +690,10 @@ class ApiClient {
     ],
   );
 
+  // A legacy caller cannot open an external payment page.
+  Future<String> startCheckout(String planCode) async =>
+      throw ApiException('Payments are not available yet.');
+
   Future<Map<String, dynamic>> entitlementStatus() => _rpc('sp_billing_status');
 
   Future<SubscriptionStatus> billingStatus() async =>
@@ -701,6 +705,9 @@ class ApiClient {
 
   Future<Map<String, dynamic>> refreshPlaySubscription() async =>
       Map<String, dynamic>.from(await _asUser('POST', '/functions/v1/refresh-subscription', body: {}) as Map);
+
+  Future<FeedPage> proOpportunities({required int days, required bool match, required bool verified, int page=1}) async =>
+      FeedPage.fromJson(await _rpc('sp_pro_opportunities', {'p_days':days,'p_match':match,'p_verified':verified,'p_page':page}));
 
   Future<Map<String, dynamic>> learningReport(int days) => _rpc('sp_learning_report', {'p_days': days});
   Future<Map<String, dynamic>> opportunityTracking(int event) =>

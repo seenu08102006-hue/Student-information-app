@@ -660,3 +660,15 @@ def test_play_test_mode_off_and_stale_verification(conn):
     _billing_record(conn,a,token,"hold",checked=latest)
     assert _billing_record(conn,a,token,"active",checked=latest-timedelta(seconds=2))["result"]=="stale"
     assert not _as(conn,a,"select public.sp_billing_status()")["is_premium"]
+
+
+def test_advanced_filters_server_gate(conn):
+    a=_signup(conn,"filter-pro@example.com",domains=["ai"])
+    _event(conn,"AI closing soon","contest",["ai"],deadline_in_days=2)
+    _event(conn,"Web closing soon","contest",["web"],deadline_in_days=2)
+    _event(conn,"AI later","contest",["ai"],deadline_in_days=45)
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select public.sp_pro_opportunities(7,true,true)")
+    conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
+    page=_as(conn,a,"select public.sp_pro_opportunities(7,true,true)")
+    assert [x["title"] for x in page["items"]]==["AI closing soon"]

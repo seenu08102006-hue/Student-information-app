@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models.dart';
+import '../features/subscriptions/pro_tools.dart';
 import '../core/providers.dart';
 import '../core/repository.dart';
 import '../ui/theme.dart';
@@ -157,7 +158,7 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
                 ),
                 child: Semantics(
                   header: true,
-                  child: Text('Explore', style: AppText.headline),
+                  child: Row(children:[Expanded(child:Text('Explore', style: AppText.headline)),IconButton(tooltip:'Personalized filters · Pro',onPressed:()=>openAdvancedFilters(context,ref),icon:const Icon(Icons.tune))]),
                 ),
               ),
               Padding(

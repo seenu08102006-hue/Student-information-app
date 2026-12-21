@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/models.dart';
 import '../../core/providers.dart';
+import '../../screens/paged_list.dart';
 import 'entitlement_service.dart';
 
 Future<void> proUpgrade(BuildContext context,String benefit) async {
@@ -123,4 +124,38 @@ Future<void> openOpportunityTracking(BuildContext context,WidgetRef ref,Event ev
     await ref.read(apiProvider).setOpportunityTracking(event.id,status:data['can_track']==true?state:null,offsets:data['can_remind']==true?(futureDeadline?offsets.toList():<int>[]):null);
     if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Tracking saved.')));
   }on ApiException catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.message)));}
+}
+
+Future<void> openAdvancedFilters(BuildContext context,WidgetRef ref) async {
+  final service=ref.read(entitlementServiceProvider);
+  final owner=ref.read(sessionProvider).user?.id;
+  await service.refreshEntitlements();
+  if(!context.mounted||owner!=ref.read(sessionProvider).user?.id)return;
+  if(!service.canAccess('advanced_filtering')){
+    if(service.error!=null){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(service.error!)));return;}
+    await proUpgrade(context,'Advanced personalized opportunity filters');return;
+  }
+  await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const AdvancedFiltersScreen()));
+}
+class AdvancedFiltersScreen extends ConsumerStatefulWidget{
+  const AdvancedFiltersScreen({super.key});
+  @override
+  ConsumerState<AdvancedFiltersScreen> createState()=>_AdvancedFiltersScreenState();
+}
+class _AdvancedFiltersScreenState extends ConsumerState<AdvancedFiltersScreen>{
+  int _days=30;
+  bool _match=true,_verified=false;
+  @override
+  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Personalized filters')),
+    body:Column(children:[
+      Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        const Text('Upcoming deadline within'),
+        SegmentedButton<int>(segments:const [ButtonSegment(value:7,label:Text('7d')),ButtonSegment(value:14,label:Text('14d')),ButtonSegment(value:30,label:Text('30d')),ButtonSegment(value:90,label:Text('90d'))],
+          selected:{_days},onSelectionChanged:(v)=>setState(()=>_days=v.first)),
+        SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Match my study domains and interests'),value:_match,onChanged:(v)=>setState(()=>_match=v)),
+        SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Verified sources only'),subtitle:const Text('Source verification is not an endorsement.'),value:_verified,onChanged:(v)=>setState(()=>_verified=v)),
+      ])),
+      Expanded(child:PagedEventList(key:ValueKey('$_days/$_match/$_verified'),loader:(page)=>ref.read(apiProvider).proOpportunities(days:_days,match:_match,verified:_verified,page:page),
+        emptyTitle:'No matching deadlines',emptyMessage:'Choose a wider date window or fewer filters.')),
+    ]));
 }

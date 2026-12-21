@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: node --experimental-strip-types --test supabase/functions/tests/roadmap_test.ts supabase/functions/tests/billing_test.ts
+      - run: node --experimental-strip-types --test supabase/functions/tests/roadmap_test.ts supabase/functions/tests/billing_test.ts supabase/functions/tests/billing_verification_test.ts
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -41,7 +41,16 @@ jobs:
       - name: Compile non-commercial test APK
         env:
           STUDENTSPHERE_STAGING: "true"
-        run: flutter build apk --debug --dart-define=PLAY_BILLING_ENABLED=false --dart-define=UPDATE_MANIFEST_URL=
+          STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          PRODUCTION_URL: ${{ vars.SUPABASE_URL }}
+        run: |
+          if [ -n "$STAGING_URL" ]; then
+            test "$STAGING_URL" != "$PRODUCTION_URL"
+            test -n "$STAGING_KEY"
+          fi
+          flutter build apk --debug "--dart-define=SUPABASE_URL=$STAGING_URL" "--dart-define=SUPABASE_ANON_KEY=$STAGING_KEY" --dart-define=PLAY_BILLING_ENABLED=false --dart-define=UPDATE_MANIFEST_URL=
+
       - uses: actions/upload-artifact@v4
         with:
           name: Subscription-development-debug

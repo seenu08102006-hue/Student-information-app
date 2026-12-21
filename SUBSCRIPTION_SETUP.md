@@ -16,7 +16,7 @@ SMTP repair is a separate outstanding staging task.
   Google subscription bounded by expiry and a 48-hour re-verification window.
   UI cache is in memory, account-scoped and expires after 15 minutes; no persisted
   client value grants access. Sensitive server RPCs always re-evaluate.
-- Reports, saved opportunity tracking and configurable deadline reminders use
+- Reports, advanced personalized deadline filters, saved opportunity tracking and configurable deadline reminders use
   private RPCs. Basic reports, personal data, study sessions and bookmarks stay
   free. Reminder delivery uses existing best-effort Android background polling.
 - Google subscription product studentsphere_pro, monthly/yearly base plans, no
@@ -27,7 +27,9 @@ SMTP repair is a separate outstanding staging task.
   Token ownership and linked replacements are atomic; stale checks cannot
   overwrite newer ones. A deleted account's ciphertext and personal association
   are removed; opaque hashes remain to prevent purchase replay. Billing event
-  history and duplicate-prevention hashes require a documented retention review
+  history is kept 365 days; terminal ciphertexts 90 days; deleted terminal
+  hash tombstones 400 days. Remaining nonterminal tombstones are retained for
+  replay prevention until terminal status can be established; review this policy
   before production. No token is returned to student APIs.
 - Verify using subscriptionsv2.get, acknowledge using purchases.subscriptions.
   Android does not duplicate server acknowledgement. Pub/Sub notifications are
@@ -35,8 +37,7 @@ SMTP repair is a separate outstanding staging task.
   email, service-account subject and subscription path, then reverified.
 - Future AI feature identifiers/limits seeded disabled and not shown. No calls
   to existing retired AI endpoint.
-- Not implemented in this increment: external calendar sync, advanced saved
-  filters, advanced notification rules beyond multiple deadline reminders,
+- Not implemented in this increment: external calendar sync, advanced notification rules beyond multiple deadline reminders,
   full revenue/proceeds dashboards, and a persistent offline entitlement cache.
   Only implemented/enabled benefits appear. No ads are present.
 - Test doubles exist in automated tests, not a callable mock-grant endpoint.
