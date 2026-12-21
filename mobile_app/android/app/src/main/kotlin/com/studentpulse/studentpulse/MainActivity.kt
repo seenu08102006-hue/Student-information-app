@@ -3,6 +3,7 @@ package com.studentpulse.studentpulse
 import android.content.Intent
 import android.app.Activity
 import android.provider.OpenableColumns
+import android.provider.CalendarContract
 import java.io.ByteArrayOutputStream
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -34,6 +35,29 @@ class MainActivity : FlutterActivity() {
                         } catch (e: Exception) {
                             result.error("SHARE_UNAVAILABLE", "Share unavailable", null)
                         }
+                    }
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "studentsphere/calendar")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "insert") {
+                    result.notImplemented()
+                } else {
+                    try {
+                        val title = call.argument<String>("title")
+                        val start = call.argument<Number>("start")?.toLong()
+                        val deadline = call.argument<Boolean>("deadline") ?: false
+                        require(!title.isNullOrBlank() && title.length <= 220 && start != null && start > 0)
+                        val intent = Intent(Intent.ACTION_INSERT).apply {
+                            data = CalendarContract.Events.CONTENT_URI
+                            putExtra(CalendarContract.Events.TITLE, if (deadline) "Deadline: $title" else title)
+                            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, start + 30 * 60 * 1000L)
+                        }
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.error("CALENDAR_UNAVAILABLE", "No calendar application available", null)
                     }
                 }
             }

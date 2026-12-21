@@ -1,4 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
@@ -39,7 +42,8 @@ class EntitlementSnapshot {
 /// Central, account-scoped, short-lived UI entitlement. Paid operations always
 /// call a server RPC which independently checks current entitlement.
 class FeatureEntitlementService extends ChangeNotifier {
-  FeatureEntitlementService(this._api, this._currentUser);
+  FeatureEntitlementService(this._api, this._currentUser,{FlutterSecureStorage? storage}):_storage=storage;
+  final FlutterSecureStorage? _storage;
   final ApiClient Function() _api;
   final String? Function() _currentUser;
   EntitlementSnapshot? _snapshot;
@@ -64,11 +68,33 @@ class FeatureEntitlementService extends ChangeNotifier {
 
   void accountChanged() {
     _generation++;
+    final previous=_owner;
     _owner = _currentUser();
+    if(previous!=null&&previous!=_owner)unawaited(_forget(previous));
     _snapshot = null;
     loading = false;
     error = null;
     notifyListeners();
+    if(_owner!=null)unawaited(_restoreCache(_owner!));
+  }
+
+  Future<void> _forget(String user) async {
+    try{await _storage?.delete(key:'entitlement_cache_$user');}catch(_){}
+  }
+  Future<void> _restoreCache(String user) async {
+    try{
+      final raw=await _storage?.read(key:'entitlement_cache_$user');
+      if(raw==null||user!=_owner||user!=_currentUser())return;
+      final next=EntitlementSnapshot(Map<String,dynamic>.from(jsonDecode(raw) as Map));
+      if(next.isFresh(DateTime.now())&&(_snapshot==null||next.verifiedAt.isAfter(_snapshot!.verifiedAt))){_snapshot=next;notifyListeners();}
+    }catch(_){}
+  }
+  Future<void> _saveCache(String user,Map<String,dynamic> data) async {
+    try {
+      if(user!=_owner||user!=_currentUser())return;
+      await _storage?.write(key:'entitlement_cache_$user',value:jsonEncode(data));
+      if(user!=_currentUser())await _forget(user);
+    }catch(_){}
   }
 
   Future<void> refreshEntitlements({bool reverify=false}) async {
@@ -102,12 +128,13 @@ class FeatureEntitlementService extends ChangeNotifier {
     final next=EntitlementSnapshot(data);
     if(_snapshot!=null && next.verifiedAt.isBefore(_snapshot!.verifiedAt))return;
     _snapshot=next;
+    unawaited(_saveCache(user,data));
     notifyListeners();
   }
 }
 
 final entitlementServiceProvider=Provider<FeatureEntitlementService>((ref){
-  final service=FeatureEntitlementService(()=>ref.read(apiProvider),()=>ref.read(sessionProvider).user?.id);
+  final service=FeatureEntitlementService(()=>ref.read(apiProvider),()=>ref.read(sessionProvider).user?.id,storage:ref.read(storageProvider));
   ref.listen(sessionProvider.select((s)=>s.user?.id),(_,_) {service.accountChanged();});
   ref.onDispose(service.dispose);
   return service;

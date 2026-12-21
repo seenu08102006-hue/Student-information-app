@@ -709,6 +709,11 @@ class ApiClient {
   Future<FeedPage> proOpportunities({required int days, required bool match, required bool verified, int page=1}) async =>
       FeedPage.fromJson(await _rpc('sp_pro_opportunities', {'p_days':days,'p_match':match,'p_verified':verified,'p_page':page}));
 
+  Future<Map<String, dynamic>> notificationPreferences() => _rpc('sp_notification_preferences_get');
+  Future<Map<String, dynamic>> setNotificationPreferences(List<String> categories,bool verified) =>
+      _rpc('sp_notification_preferences_set',{'p_categories':categories,'p_verified':verified});
+  Future<Map<String, dynamic>> calendarExport(int id) => _rpc('sp_calendar_export',{'p_event':id});
+
   Future<Map<String, dynamic>> learningReport(int days) => _rpc('sp_learning_report', {'p_days': days});
   Future<Map<String, dynamic>> opportunityTracking(int event) =>
       _rpc('sp_opportunity_tracking_get', {'p_event': event});

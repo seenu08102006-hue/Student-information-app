@@ -672,3 +672,34 @@ def test_advanced_filters_server_gate(conn):
     conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
     page=_as(conn,a,"select public.sp_pro_opportunities(7,true,true)")
     assert [x["title"] for x in page["items"]]==["AI closing soon"]
+
+
+def test_notification_preferences_and_calendar_export(conn):
+    a=_signup(conn,"notifications-pro@example.com",domains=["ai"])
+    b=_signup(conn,"notifications-free@example.com",domains=["ai"])
+    event=_event(conn,"Saved contest","contest",["ai"],deadline_in_days=2)
+    _as(conn,a,"select public.sp_save(%s)",(event,))
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select public.sp_calendar_export(%s)",(event,))
+    conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
+    assert _as(conn,a,"select public.sp_calendar_export(%s)",(event,))["title"]=="Saved contest"
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,b,"select public.sp_calendar_export(%s)",(event,))
+    _as(conn,a,"select public.sp_notification_preferences_set(array['hackathon'],true)")
+    assert _as(conn,a,"select public.sp_notification_preferences_get()")["categories"]==["hackathon"]
+    assert _as(conn,b,"select public.sp_notification_preferences_get()")["categories"]==[]
+    assert conn.execute("select public.sp_notification_match(%s,'contest',true)",(a,)).fetchone()[0] is False
+    conn.execute("update sp_profiles set premium_until=null where user_id=%s",(a,))
+    assert conn.execute("select public.sp_notification_match(%s,'contest',true)",(a,)).fetchone()[0] is True
+
+
+def test_notification_deduplication_and_retry(conn):
+    ident=uuid.uuid4().hex
+    assert conn.execute("select public.sp_billing_notification_claim(%s)",(ident,)).fetchone()[0]=="claimed"
+    assert conn.execute("select public.sp_billing_notification_claim(%s)",(ident,)).fetchone()[0]=="busy"
+    conn.execute("select public.sp_billing_notification_finish(%s,false)",(ident,))
+    assert conn.execute("select public.sp_billing_notification_claim(%s)",(ident,)).fetchone()[0]=="claimed"
+    conn.execute("select public.sp_billing_notification_finish(%s,true)",(ident,))
+    assert conn.execute("select public.sp_billing_notification_claim(%s)",(ident,)).fetchone()[0]=="done"
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,None,"select public.sp_billing_notification_claim(%s)",(ident,))

@@ -54,8 +54,9 @@ class _LearningReportSheetState extends ConsumerState<LearningReportSheet>{
   List<Map<String,dynamic>> get _rows=>(_data?['days'] as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
   Future<void> _export() async{
     // Refresh through the restricted RPC before exporting the formatted report.
+    final owner=ref.read(sessionProvider).user?.id;
     final data=await ref.read(apiProvider).learningReport(_days);
-    if(!mounted)return;
+    if(!mounted||owner!=ref.read(sessionProvider).user?.id)return;
     final rows=(data['days'] as List).cast<Map>();
     final text=StringBuffer('StudentSphere • $_days-day learning report (UTC)\n')
       ..writeln('Study time: ${_mins(data['total_seconds'])}')
@@ -158,4 +159,49 @@ class _AdvancedFiltersScreenState extends ConsumerState<AdvancedFiltersScreen>{
       Expanded(child:PagedEventList(key:ValueKey('$_days/$_match/$_verified'),loader:(page)=>ref.read(apiProvider).proOpportunities(days:_days,match:_match,verified:_verified,page:page),
         emptyTitle:'No matching deadlines',emptyMessage:'Choose a wider date window or fewer filters.')),
     ]));
+}
+
+Future<void> openNotificationPreferences(BuildContext context,WidgetRef ref) async {
+  final owner=ref.read(sessionProvider).user?.id;
+  try{
+    final api=ref.read(apiProvider);
+    final data=await api.notificationPreferences();
+    if(!context.mounted||owner!=ref.read(sessionProvider).user?.id)return;
+    if(data['can_edit']!=true){await proUpgrade(context,'Advanced notification preferences');return;}
+    final taxonomy=await api.taxonomy();
+    if(!context.mounted||owner!=ref.read(sessionProvider).user?.id)return;
+    final categories=Set<String>.from(data['categories'] as List? ?? []);
+    var verified=data['verified_only']==true;
+    final save=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(
+      title:const Text('Notification preferences'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const Text('Choose categories for new match alerts. Select none to receive every matching category. Your feed does not change.'),
+        for(final c in taxonomy.categories)CheckboxListTile(contentPadding:EdgeInsets.zero,title:Text(c.label),value:categories.contains(c.key),onChanged:(v)=>local(()=>v==true?categories.add(c.key):categories.remove(c.key))),
+        SwitchListTile(title:const Text('Verified sources only'),value:verified,onChanged:(v)=>local(()=>verified=v)),
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save'))],
+    )));
+    if(save==true&&context.mounted&&owner==ref.read(sessionProvider).user?.id){
+      await api.setNotificationPreferences(categories.toList(),verified);
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Notification preferences saved.')));
+    }
+  }on ApiException catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.message)));}
+}
+
+Future<void> exportOpportunityCalendar(BuildContext context,WidgetRef ref,Event event) async {
+  final owner=ref.read(sessionProvider).user?.id;
+  final service=ref.read(entitlementServiceProvider);
+  await service.refreshEntitlements();
+  if(!context.mounted||owner!=ref.read(sessionProvider).user?.id)return;
+  if(!service.canAccess('calendar_export')){
+    if(service.error!=null){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(service.error!)));return;}
+    await proUpgrade(context,'External calendar export');return;
+  }
+  try{
+    final item=await ref.read(apiProvider).calendarExport(event.id);
+    if(!context.mounted||owner!=ref.read(sessionProvider).user?.id)return;
+    final date=DateTime.parse(item['when'] as String);
+    await const MethodChannel('studentsphere/calendar').invokeMethod<void>('insert',{
+      'title':item['title'],'start':date.millisecondsSinceEpoch,'deadline':item['is_deadline']==true,
+    });
+  }on ApiException catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.message)));}
+  catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('No calendar application is available.')));}
 }

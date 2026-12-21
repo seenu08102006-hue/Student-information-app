@@ -17,6 +17,7 @@ const playProductId='studentsphere_pro';
 const playBillingBuild=bool.fromEnvironment('PLAY_BILLING_ENABLED',defaultValue:false);
 const privacyPolicyUrl=String.fromEnvironment('PRIVACY_POLICY_URL');
 const subscriptionTermsUrl=String.fromEnvironment('SUBSCRIPTION_TERMS_URL');
+bool validBillingLink(String url){final u=Uri.tryParse(url);return u!=null&&u.scheme=='https'&&u.host.isNotEmpty&&u.userInfo.isEmpty;}
 
 class GooglePlayBillingService extends ChangeNotifier {
   GooglePlayBillingService(this._api,this._user,this.entitlements,this._refreshProfile);
@@ -33,7 +34,7 @@ class GooglePlayBillingService extends ChangeNotifier {
   String? message;
 
   bool get enabled=>playBillingBuild && available && _user()!=null &&
-      Uri.tryParse(privacyPolicyUrl)?.scheme=='https' && Uri.tryParse(subscriptionTermsUrl)?.scheme=='https' &&
+      validBillingLink(privacyPolicyUrl) && validBillingLink(subscriptionTermsUrl) &&
       (entitlements.snapshot?.status.paymentsEnabled??false) &&
       (entitlements.snapshot?.isFresh(DateTime.now())??false);
   bool get hasVerifiedDevicePurchase=>_verifiedOwner==_user()&&_verifiedPurchase!=null;

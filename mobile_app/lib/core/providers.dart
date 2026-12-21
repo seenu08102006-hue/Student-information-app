@@ -265,6 +265,7 @@ class SessionNotifier extends Notifier<SessionState> {
     final userId = state.user?.id;
     if (userId != null) {
       try { await _storage.delete(key: 'goals_cache_$userId'); } catch (_) {}
+      try { await _storage.delete(key: 'entitlement_cache_$userId'); } catch (_) {}
     }
     await _storage.delete(key: StoreKeys.token);
     state = state.copyWith(clearSession: true, clearPending: true);

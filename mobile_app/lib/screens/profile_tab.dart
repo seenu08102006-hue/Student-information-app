@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/brand.dart';
+import '../features/subscriptions/pro_tools.dart';
 import '../core/models.dart';
 import '../core/notifications.dart';
 import '../core/providers.dart';
@@ -521,6 +522,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
               ),
             ),
           ),
+          _Tile(icon:Icons.tune_outlined,label:'Advanced notification preferences · Pro',onTap:()=>openNotificationPreferences(context,ref)),
           _Tile(
             icon: Icons.send_outlined,
             label: _sendingTest ? 'Sending…' : 'Send a test notification',

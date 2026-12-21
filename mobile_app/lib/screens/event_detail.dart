@@ -154,6 +154,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
           leading: BackButton(onPressed: _leave),
           title: Text(event?.categoryLabel ?? 'Details'),
           actions: [
+            if (event?.bookmarked == true&&(event?.deadline!=null||event?.startsAt!=null))
+              IconButton(onPressed:()=>exportOpportunityCalendar(context,ref,event!),tooltip:'Add to calendar · Pro',icon:const Icon(Icons.event_available_outlined)),
             if (event?.bookmarked == true)
               IconButton(onPressed:()=>openOpportunityTracking(context,ref,event!), tooltip:'Track & reminders · Pro',icon:const Icon(Icons.assignment_outlined)),
             if (event != null)

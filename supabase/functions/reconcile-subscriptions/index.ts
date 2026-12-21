@@ -7,5 +7,6 @@ Deno.serve(req=>boundary(req,async()=>{
  if(secret.length<32||auth.length>12000||await hash(auth)!==await hash("Bearer "+secret))throw new BillingError(401,"Unauthorized.");
  const result=await refresh();
  await rpc("sp_billing_prune",{});
+ await rpc("sp_billing_prune_notifications",{});
  return json(result);
 }));

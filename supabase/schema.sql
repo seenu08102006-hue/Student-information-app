@@ -695,6 +695,10 @@ $$;
 
 -- The phone's background check: new matching items since `p_after_id`.
 -- Ids only increase, so nothing is missed or announced twice.
+-- Subscription migration overrides this default while preserving standard alerts.
+create or replace function public.sp_notification_match(p_user uuid,p_category text,p_verified boolean)
+returns boolean language sql stable set search_path=public,pg_temp as $$ select true $$;
+
 create or replace function public.sp_new_for_me(p_after_id integer default null, p_limit integer default 5)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -720,6 +724,7 @@ begin
                                     coalesce((r.e).published_at, (r.e).first_seen_at)) as score
         from recent r
         where public.sp_is_match(r.doms, (r.e).category, me.domains, me.categories)
+          and public.sp_notification_match(me.user_id,(r.e).category,(r.e).verified)
     ),
     numbered as (
         select m.*, row_number() over (order by m.score desc, (m.e).id desc) as rn, count(*) over () as total

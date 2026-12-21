@@ -30,6 +30,7 @@ import 'package:studentpulse/screens/interests_screen.dart';
 import 'package:studentpulse/screens/notifications_tab.dart';
 import 'package:studentpulse/screens/onboarding_screen.dart';
 import 'package:studentpulse/screens/profile_setup_screen.dart';
+import 'package:studentpulse/screens/premium_screen.dart';
 import 'package:studentpulse/screens/splash_screen.dart';
 import 'package:studentpulse/ui/theme.dart';
 import 'package:studentpulse/ui/widgets.dart';
@@ -269,6 +270,15 @@ class _DiscoveryApi extends ApiClient {
   Future<void> markSeen(int id) async {}
 }
 
+class _SubscriptionApi extends ApiClient {
+  @override
+  Future<Map<String,dynamic>> entitlementStatus() async => {
+    'account_binding':'opaque-test-binding','verified_at':DateTime.now().toIso8601String(),
+    'is_premium':false,'payments_enabled':false,'premium_until':null,
+    'features':[{'id':'learning_reports','name':'Learning reports','description':'Weekly and monthly study summaries','available':false}],
+  };
+}
+
 Future<void> _loadFonts() async {
   final manifest = json.decode(
     await rootBundle.loadString('FontManifest.json'),
@@ -400,6 +410,19 @@ void main() {
         findsOneWidget,
       );
       await _capture(tester, 'domains_full_$name');
+    });
+
+    testWidgets('subscription preview fits a $name phone with commerce off', (tester) async {
+      await _show(tester,const PremiumScreen(),size:size,overrides:[
+        sessionProvider.overrideWith(_SignedIn.new),
+        apiProvider.overrideWithValue(_SubscriptionApi()),
+      ]);
+      await tester.pump();
+      expect(find.text('Student Free'),findsOneWidget);
+      expect(find.text('Price unavailable'),findsOneWidget);
+      expect(find.text('Subscribe via Google Play'),findsNothing);
+      expect(find.text('AI Tutor'),findsNothing);
+      await _capture(tester,'subscription_$name');
     });
 
     testWidgets('home dashboard fits a $name phone', (tester) async {

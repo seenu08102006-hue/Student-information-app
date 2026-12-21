@@ -113,7 +113,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen> {
               const SizedBox(height:18),
               const Text('Your learning data stays yours after subscription expiry. Account deletion and Google Play cancellation are separate.'),
               for(final link in [privacyPolicyUrl,subscriptionTermsUrl])
-                if(Uri.tryParse(link)?.scheme=='https') TextButton(onPressed:()=>_open(Uri.parse(link)),child:Text(link==privacyPolicyUrl?'Privacy policy':'Subscription terms')),
+                if(validBillingLink(link)) TextButton(onPressed:()=>_open(Uri.parse(link)),child:Text(link==privacyPolicyUrl?'Privacy policy':'Subscription terms')),
               TextButton(onPressed:()=>Navigator.maybePop(context),child:const Text('Continue with Free')),
             ],
           )),

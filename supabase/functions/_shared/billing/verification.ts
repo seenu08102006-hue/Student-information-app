@@ -77,8 +77,12 @@ export async function refresh(user?:string){
  for(let i=0;i<items.length;i+=4){await Promise.all(items.slice(i,i+4).map(async x=>{
   try{
    const token=await unseal(x.encrypted_token,env("PLAY_TOKEN_ENCRYPTION_KEY"),x.token_hash);
-   await verify(token,x.user_id);checked++;
-  }catch{failed++}
+   await verify(token,x.user_id);
+   await rpc("sp_billing_attempt",{p_hash:x.token_hash,p_success:true});checked++;
+  }catch{
+   failed++;
+   try{await rpc("sp_billing_attempt",{p_hash:x.token_hash,p_success:false})}catch{/* Retry during next scheduled pass. */}
+  }
  }))}
  return {checked,failed};
 }

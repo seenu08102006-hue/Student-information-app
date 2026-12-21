@@ -14,9 +14,10 @@ SMTP repair is a separate outstanding staging task.
 - Existing premium_until stores legacy administrative grants only; effective
   entitlement is calculated from that grant OR a verified, acknowledged eligible
   Google subscription bounded by expiry and a 48-hour re-verification window.
-  UI cache is in memory, account-scoped and expires after 15 minutes; no persisted
-  client value grants access. Sensitive server RPCs always re-evaluate.
-- Reports, advanced personalized deadline filters, saved opportunity tracking and configurable deadline reminders use
+  UI cache is account-scoped in Android secure storage and expires after 15 minutes;
+  cached values are only UI hints, never server authorization. Existing authentication
+  must still restore a valid account before the app can display that cache. Sensitive server RPCs always re-evaluate.
+- Reports, advanced personalized deadline filters, saved opportunity tracking, one-way calendar export, independent notification preferences and configurable deadline reminders use
   private RPCs. Basic reports, personal data, study sessions and bookmarks stay
   free. Reminder delivery uses existing best-effort Android background polling.
 - Google subscription product studentsphere_pro, monthly/yearly base plans, no
@@ -37,8 +38,9 @@ SMTP repair is a separate outstanding staging task.
   email, service-account subject and subscription path, then reverified.
 - Future AI feature identifiers/limits seeded disabled and not shown. No calls
   to existing retired AI endpoint.
-- Not implemented in this increment: external calendar sync, advanced notification rules beyond multiple deadline reminders,
-  full revenue/proceeds dashboards, and a persistent offline entitlement cache.
+- Not implemented in this increment: continuous two-way calendar synchronization (one-way export is available),
+  full revenue/proceeds dashboards, and offline cold-start authentication (existing
+  login bootstrap requires network).
   Only implemented/enabled benefits appear. No ads are present.
 - Test doubles exist in automated tests, not a callable mock-grant endpoint.
   Mock data never enters staging or production through an app request.
