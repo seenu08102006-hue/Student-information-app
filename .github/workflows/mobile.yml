@@ -45,6 +45,7 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
+      - run: python3 -m unittest discover -s tools -v
       - run: flutter analyze
       - run: flutter test
         env:
@@ -64,6 +65,32 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Test guard against the current official APK (no publishing)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          APK_SIGNER="$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APK_SIGNER"
+          PREVIOUS="$(mktemp -d)"
+          trap 'rm -rf "$PREVIOUS"' EXIT
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern version.json --pattern StudentSphere.apk --dir "$PREVIOUS"
+          BUILD="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build"])' "$PREVIOUS/version.json")"
+          VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$PREVIOUS/version.json")"
+          # The installed release must pass signature and identity checks but
+          # be rejected as a candidate update to itself.
+          if OUTPUT="$(python3 tools/verify_release.py --apk "$PREVIOUS/StudentSphere.apk" \
+            --build-tools "$(dirname "$APK_SIGNER")" \
+            --previous-manifest "$PREVIOUS/version.json" --build "$BUILD" --version "$VERSION" 2>&1)"; then
+            echo "::error::Guard incorrectly accepted the already published build."
+            exit 1
+          fi
+          echo "$OUTPUT"
+          grep -Fx "Release blocked: New build $BUILD must be greater than published build $BUILD." <<< "$OUTPUT"
+
       - name: Compile review APK
         if: github.event_name == 'pull_request'
         env:
@@ -160,6 +187,25 @@ jobs:
           fi
           flutter build apk --release --build-number="$BUILD" $DEFINES
           cp build/app/outputs/flutter-apk/app-release.apk StudentSphere.apk
+
+      # Block an incompatible update before it becomes visible to any phone.
+      - name: Verify upgrade compatibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ steps.version.outputs.build }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          APK_SIGNER="$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APK_SIGNER"
+          PREVIOUS="$(mktemp -d)"
+          trap 'rm -rf "$PREVIOUS"' EXIT
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern version.json --dir "$PREVIOUS"
+          python3 tools/verify_release.py --apk StudentSphere.apk \
+            --build-tools "$(dirname "$APK_SIGNER")" \
+            --previous-manifest "$PREVIOUS/version.json" --build "$BUILD" --version "$VERSION"
 
       - name: Publish the release
         env:
