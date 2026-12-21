@@ -370,6 +370,10 @@ class ApiClient {
       _rpc('sp_goal_file', {'p_goal':goal,'p_action':action,'p_id':id,'p_name':name,'p_mime':mime,'p_content':content});
   Future<Map<String, dynamic>> goalSchedule(String goal, int days, int minutes, {String? token}) =>
       _rpc('sp_goal_schedule', {'p_goal':goal,'p_duration':days,'p_minutes':minutes,'p_token':token});
+  Future<Map<String, dynamic>> goalAi(String id, String key, String feature, String question) async =>
+      Map<String,dynamic>.from(await _asUser('POST','/functions/v1/goal-assistant',body:{'goal_id':id,'request_key':key,'feature':feature,'question':question,'consent':true}) as Map);
+  Future<Map<String, dynamic>> goalAiHistory(String id,String action,{String? itemId,List<int>? answers}) =>
+      _rpc('sp_goal_ai_history',{'p_goal':id,'p_action':action,'p_id':itemId,'p_answers':answers});
   Future<Map<String, dynamic>> goalReminder(String date, String time) => _rpc('sp_goal_reminder', {'p_date':date, 'p_time':time});
   Future<Map<String, dynamic>> aiPrivacy() => _rpc('sp_ai_privacy_get');
   Future<void> setAiPrivacy(String? provider, bool adult, bool personalization) async {

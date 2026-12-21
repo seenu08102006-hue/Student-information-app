@@ -524,3 +524,31 @@ def test_goal_files_and_schedule_preview(conn):
         _as(conn,b,"select sp_goal_schedule(%s,6,90)",(gid,))
     _as(conn,a,"select sp_goal_delete(%s)",(gid,))
     assert conn.execute("select count(*) from sp_goal_files where goal_id=%s",(gid,)).fetchone()[0]==0
+
+
+def test_goal_assistant_entitlement_history_and_grading(conn):
+    a,b=_signup(conn,"assistant-a@example.invalid"),_signup(conn,"assistant-b@example.invalid")
+    gid=_create_goal(conn,a)["id"]
+    _as(conn,a,"select sp_goal_status(%s,'active')",(gid,))
+    conn.execute("update sp_ai_feature_config set enabled=true where feature='quiz'")
+    def reserve(key):
+        return conn.execute("select sp_ai_reserve(%s,%s,'quiz','mock','mock-v1',0,0,0)",(a,key)).fetchone()[0]["status"]
+    key=str(uuid.uuid4())
+    try:
+        assert reserve(key)=="quota"
+        conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
+        assert reserve(key)=="reserved"
+        quiz={"questions":[{"question":"Q"+str(i),"choices":["A","B","C","D"],"correct":1,"explanation":"B"} for i in range(3)]}
+        stored=conn.execute("select sp_goal_ai_store(%s,%s,%s,'quiz','Practice',%s::jsonb)",(a,gid,key,json.dumps(quiz))).fetchone()[0]
+        conn.execute("select sp_ai_finish(%s,%s,true,0,0)",(a,key))
+        assert _as(conn,a,"select sp_goal_ai_history(%s,'grade',%s,'[1,0,1]')",(gid,stored["id"]))=={"score":2,"total":3}
+        for action in ("list","clear","grade"):
+            with pytest.raises(errors.InsufficientPrivilege):
+                _as(conn,b,"select sp_goal_ai_history(%s,%s,%s,'[1,0,1]')",(gid,action,stored["id"]))
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn,a,"select count(*) from sp_goal_ai_history")
+        assert len(_as(conn,a,"select sp_goal_ai_history(%s,'list')",(gid,))["items"])==1
+        _as(conn,a,"select sp_goal_ai_history(%s,'clear')",(gid,))
+        assert _as(conn,a,"select sp_goal_ai_history(%s,'list')",(gid,))["items"]==[]
+    finally:
+        conn.execute("update sp_ai_feature_config set enabled=false where feature='quiz'")

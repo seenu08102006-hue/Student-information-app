@@ -1,0 +1,88 @@
+name: StudentSphere staging only
+on:
+  push:
+    branches: [feat/ai-infrastructure]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: studentsphere-staging
+  cancel-in-progress: false
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/feat/ai-infrastructure' && vars.STAGING_ENABLED == 'true'
+    environment: studentsphere-staging
+    runs-on: ubuntu-latest
+    env:
+      STAGING_REF: ${{ vars.STAGING_PROJECT_REF }}
+      STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+      STAGING_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+      PRODUCTION_URL: ${{ vars.SUPABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject production or mismatched project
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          python3 - <<'PY'
+          import os,re
+          from urllib.parse import urlsplit
+          ref=os.environ["STAGING_REF"]
+          url=os.environ["STAGING_URL"].rstrip("/")
+          prod=os.environ["PRODUCTION_URL"].rstrip("/")
+          db=urlsplit(os.environ["DATABASE_URL"])
+          assert re.fullmatch(r"[a-z0-9]{20}",ref), "Missing staging project ref"
+          assert prod and prod!=url and url==f"https://{ref}.supabase.co", "Staging URL must differ from production"
+          assert db.username==f"postgres.{ref}" and db.hostname.endswith(".pooler.supabase.com") and db.port==5432, "Use this staging project's session pooler"
+          assert "sslmode=verify-full" in db.query or "sslmode=require" in db.query, "Require TLS in staging database URL"
+          assert os.environ["STAGING_KEY"], "Missing staging public key"
+          PY
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Apply staging schema
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          pip install -r requirements-dev.txt
+          python -m app.cli supabase-setup
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Deploy only goal functions to staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: |
+          supabase functions deploy generate-roadmap --project-ref "$STAGING_REF" --no-verify-jwt --yes
+          supabase functions deploy goal-assistant --project-ref "$STAGING_REF" --no-verify-jwt --yes
+          supabase secrets set AI_ENABLED=false --project-ref "$STAGING_REF"
+      - name: Verify anonymous Edge requests fail
+        run: |
+          for f in generate-roadmap goal-assistant; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$STAGING_URL/functions/v1/$f" -H 'Content-Type: application/json' -d '{}')
+            test "$status" = 401
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.47.9"
+          cache: true
+      - name: Compile separate staging app
+        working-directory: mobile_app
+        env:
+          STUDENTSPHERE_STAGING: "true"
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build apk --debug "--dart-define=SUPABASE_URL=$STAGING_URL" "--dart-define=SUPABASE_ANON_KEY=$STAGING_KEY" "--dart-define=UPDATE_MANIFEST_URL="
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudentSphere-Staging-APK
+          path: mobile_app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error

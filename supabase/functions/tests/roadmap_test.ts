@@ -34,3 +34,18 @@ test("manual remaining modules incorporated without inventing links",()=>{
  const g=input({...base,resource_preference:"owned",course_modules:"Introduction\nFunctions",completed_modules:"Introduction"});
  assert.equal(template(g,[])[0].topic,"Functions");
 });
+
+import {feature,safeText,validateAnswer} from "../_shared/ai/assistant.ts";
+test("assistant inputs reject credentials and unverified URLs",()=>{
+ assert.throws(()=>safeText("password: mysecret"));
+ assert.throws(()=>safeText("https://example.com/private"));
+ assert.throws(()=>feature("unknown"));
+ assert.throws(()=>validateAnswer("assistant",{answer:"https://example.com"}));
+ assert.deepEqual(validateAnswer("assistant",{answer:"Review concepts."}),{answer:"Review concepts."});
+});
+test("quiz output validates each choice and answer",()=>{
+ const questions=[1,2,3].map(i=>({question:"Q"+i,choices:["A","B","C","D"],correct:1,explanation:"B"}));
+ assert.deepEqual(validateAnswer("quiz",{questions}),{questions});
+ assert.throws(()=>validateAnswer("quiz",{questions:[...questions,{...questions[0]}]}));
+ assert.throws(()=>validateAnswer("quiz",{questions:questions.map(q=>({...q,correct:4}))}));
+});

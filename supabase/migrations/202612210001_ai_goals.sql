@@ -7,8 +7,8 @@ create table if not exists public.sp_ai_feature_config (
 );
 insert into public.sp_ai_feature_config(feature,free_limit,pro_limit,period) values
  ('goal_planner',0,5,'month'),('roadmap',1,5,'month'),('resources',0,0,'month'),
- ('course_analysis',0,5,'month'),('assistant',5,30,'day'),('practice',0,0,'month'),
- ('quiz',2,20,'month'),('projects',0,0,'month'),('revision',0,0,'month'),
+ ('course_analysis',0,5,'month'),('assistant',0,30,'day'),('practice',0,0,'month'),
+ ('quiz',0,20,'month'),('projects',0,0,'month'),('revision',0,0,'month'),
  ('skill_gap',0,0,'month'),('internship_matching',0,0,'month'),('hackathon_matching',0,0,'month'),
  ('contest_matching',0,0,'month'),('news_summary',0,0,'month'),('paper_summary',0,0,'month'),
  ('resume_analysis',0,0,'month'),('interview',0,0,'month'),('career',0,0,'month')
@@ -94,7 +94,8 @@ begin
  if not found or not cfg.enabled then return '{"status":"disabled"}'; end if;
  if p_provider not in ('mock','ollama') and not exists(select 1 from sp_ai_privacy where user_id=p_user and adult_confirmed and personalization and external_provider=p_provider) then
  return '{"status":"consent_required"}'; end if;
- if exists(select 1 from sp_goals where user_id=p_user and status in ('draft','active','paused')) then return '{"status":"active_goal"}'; end if;
+ if p_feature='goal_planner' and exists(select 1 from sp_goals where user_id=p_user and status in ('draft','active','paused')) then return '{"status":"active_goal"}'; end if;
+ if p_feature in ('assistant','quiz','course_analysis') and not coalesce((select public.sp_is_premium(p) from sp_profiles p where user_id=p_user),false) then return '{"status":"quota"}'; end if;
  if exists(select 1 from sp_ai_requests where user_id=p_user and status='pending' and created_at>now()-interval '5 minutes') then return '{"status":"busy"}'; end if;
  update sp_ai_requests set status='failed',finished_at=now() where user_id=p_user and status='pending' and created_at<=now()-interval '5 minutes';
  select case when coalesce((select public.sp_is_premium(p) from sp_profiles p where user_id=p_user),false) then cfg.pro_limit else cfg.free_limit end into lim;
