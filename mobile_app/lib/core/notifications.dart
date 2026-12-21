@@ -353,8 +353,9 @@ class Notifications {
       );
     }
 
-    if (result.count == 0 || result.items.isEmpty)
+    if (result.count == 0 || result.items.isEmpty) {
       return reminder == null ? 0 : 1;
+    }
     final message = buildMessage(result.count, result.items);
     await _show(message.title, message.body, message.payload);
     return result.count;
