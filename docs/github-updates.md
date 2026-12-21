@@ -13,3 +13,9 @@ Only a successful signed APK build on the approved main app changes (or authoriz
 
 ## Device acceptance
 On a signed, installed 1.1.0/1.2.0 device, sign in and check Profile → Check for updates. Confirm it shows the newer signed GitHub release and that the Android installer offers Update, not an app conflict. Confirm login and bookmarks after the upgrade. Then test the next signed build notification on 1.3.0, including permission denied / background restrictions. Never uninstall the current app or accept a signature conflict.
+
+## Upgrade compatibility guard
+
+Before publishing, CI verifies the signed APK using Android SDK `apksigner` and `aapt`. It requires the original production signing certificate, the unchanged `com.studentpulse.studentpulse` package, the declared version name and build number, and a build number greater than the latest published manifest. An unreadable or missing manifest blocks the release. The certificate fingerprint is public; the private signing key remains in GitHub Actions secrets. Never change the pinned fingerprint to work around a failed build. Review unit tests cover rejected signing, identity and version mismatches. Review CI also runs the actual SDK tools on the current official APK and requires rejection solely because its version code is already published. The actual new-candidate verification runs in the release job.
+
+A clean install may be necessary for an old APK signed with a different development key. Verify account access and back up local information first; cloud-synchronized data can be restored by signing into the same account, but local data is removed when uninstalling. Production users should only install official GitHub Releases, never review APKs.
