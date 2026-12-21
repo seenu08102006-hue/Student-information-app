@@ -25,6 +25,8 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
   List<Json> _goals=[];
   List<Event> _matches=[];
   Json _activity={};
+  List<Json> _files=[];
+  static const _fileChannel=MethodChannel('studentsphere/goal_files');
   Json _privacy={};
   String? _selected, _error;
   bool _loading=true,_busy=false,_offline=false;
@@ -68,9 +70,11 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       final active=list.where((g)=>g['status']!='completed');
       final chosen=ids.contains(desired)?desired:(active.isNotEmpty?active.first['id'] as String:(list.isEmpty?null:list.first['id'] as String));
       Json activity={},privacy={};
+      List<Json> files=[];
       List<Event> matches=[];
       if(chosen!=null){
         activity=await api.goalActivity(chosen);
+        files=rows((await api.goalFile(chosen,'list'))['items']);
         final goal=list.firstWhere((g)=>g['id']==chosen), domain=goal['domain'] as String;
         const mapped={'ai':'ai','ml':'ai','deep_learning':'ai','generative_ai':'ai','agentic_ai':'ai','data_science':'data_science','web':'web','flutter':'mobile','cybersecurity':'cybersecurity','cloud':'cloud','devops':'cloud','mlops':'ai','software':'cse','dsa':'cse','python':'cse','java':'cse','design':'design','management':'management','research':'general'};
         if(goal['status']=='active'&&mapped.containsKey(domain)){
@@ -79,7 +83,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       }
       try{privacy=await api.aiPrivacy();}catch(_){}
       if(!_sameUser)return;
-      setState((){_goals=list;_selected=chosen;_activity=activity;_privacy=privacy;_matches=matches;_error=null;_offline=false;_loading=false;});
+      setState((){_goals=list;_selected=chosen;_activity=activity;_files=files;_privacy=privacy;_matches=matches;_error=null;_offline=false;_loading=false;});
       try{final storage=ref.read(storageProvider);await storage.write(key:_cache,value:jsonEncode({'items':list,'selected':chosen,'activity':activity}));if(!_sameUser)await storage.delete(key:_cache);}catch(_){}
     } catch(e) {
       if(!_sameUser)return;
@@ -197,12 +201,58 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       _panel('Learning phases',Column(children:[for(final p in rows(plan['phases']))ListTile(contentPadding:EdgeInsets.zero,title:Text('${p['topic']}'),subtitle:Text('${p['objective']}'))])),
       if(status=='draft')FilledButton(onPressed:_busy||_offline?null:()=>_status('active'),child:const Text('Approve and activate goal')),
       if(status=='active'||status=='paused')...[
+        OutlinedButton(onPressed:_busy||_offline?null:()=>_adjustSchedule(g),child:const Text('Adjust study schedule')),
         OutlinedButton(onPressed:_busy||_offline?null:()=>_status(status=='paused'?'active':'paused'),child:Text(status=='paused'?'Resume goal':'Pause goal')),
         FilledButton(onPressed:_busy||_offline||_done!=_total?null:()=>_status('completed'),child:const Text('Complete goal')),
       ],
       if(status=='completed')const ListTile(leading:Icon(Icons.celebration_outlined),title:Text('Goal completed'),subtitle:Text('Saved in your private history.')),
       TextButton.icon(onPressed:_busy||_offline?null:_delete,icon:const Icon(Icons.delete_outline),label:const Text('Delete goal')),
     ]);
+  }
+  Future<void> _adjustSchedule(Json g) async {
+    final days=TextEditingController(text:'${g['duration']}'),minutes=TextEditingController(text:'${g['daily_minutes']}');
+    final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Adjust study schedule'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+      const Text('Days with study history will stay unchanged. Shortening cannot remove days with progress or resources.'),
+      TextField(controller:days,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Duration (4–365 days)')),
+      TextField(controller:minutes,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Minutes per study day (15–720)')),
+    ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Preview'))]));
+    final d=int.tryParse(days.text),m=int.tryParse(minutes.text);days.dispose();minutes.dispose();
+    if(approved!=true||!_sameUser)return;
+    if(d==null||m==null||d<4||d>365||m<15||m>720){_alert('Enter a valid duration and daily study time.');return;}
+    final id=g['id'] as String;
+    try{
+      final preview=await ref.read(apiProvider).goalSchedule(id,d,m);
+      if(!_sameUser)return;
+      final ok=await _confirm('Apply revised schedule?','${preview['days']} days · ${preview['planned_minutes']} planned minutes. Added days: ${preview['added_days']}. Removed days: ${preview['removed_days']}. Prior recorded work is preserved.');
+      if(ok&&_sameUser)await _mutate(()async{await ref.read(apiProvider).goalSchedule(id,d,m,token:preview['token'] as String);_day=1;});
+    }catch(e){_alert(e.toString());}
+  }
+  Future<void> _uploadFile() async {
+    final id=_selected;
+    if(id==null||_offline||_busy)return;
+    try{
+      final picked=await _fileChannel.invokeMapMethod<String,dynamic>('pick');
+      if(picked==null||!_sameUser||id!=_selected)return;
+      if(!await _confirm('Save private attachment?','This file is stored in your private goal, not sent to an AI provider. Only upload documents you have permission to store.'))return;
+      if(!_sameUser||id!=_selected)return;
+      await _mutate(()async{await ref.read(apiProvider).goalFile(id,'add',name:picked['name'] as String,mime:picked['mime'] as String,content:base64Encode(picked['bytes'] as List<int>));});
+    }catch(_){_alert('Could not attach file. Use a PDF, PNG or JPEG up to 2 MB.');}
+  }
+  Future<void> _downloadFile(Json file) async {
+    final id=_selected;
+    if(id==null||_offline||_busy)return;
+    if(!await _confirm('Export private attachment?','Choose a location you trust. A copy outside the app will not be deleted when the goal is deleted.'))return;
+    if(!_sameUser||id!=_selected)return;
+    try{
+      final data=await ref.read(apiProvider).goalFile(id,'download',id:file['id'] as String);
+      if(!_sameUser||id!=_selected)return;
+      await _fileChannel.invokeMethod<bool>('save',{'name':data['name'],'mime':data['mime'],'bytes':base64Decode((data['content'] as String).replaceAll(RegExp(r'\s'),''))});
+    }catch(_){_alert('Could not export this attachment.');}
+  }
+  Future<void> _deleteFile(Json file) async {
+    final id=_selected;
+    if(id==null||!await _confirm('Delete attachment?','The private copy will be permanently removed.'))return;
+    if(_sameUser&&id==_selected)await _mutate(()async{await ref.read(apiProvider).goalFile(id,'delete',id:file['id'] as String);});
   }
   Future<void> _editTask(int day,int task,Json previous,{required bool isProject})async{
     String state=previous['state'] as String? ?? 'not_started';
@@ -289,6 +339,11 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       _panel('Verified learning resources',Column(children:[
         if(rows(plan['resources']).isEmpty)const Text('No matching verified resources are available. Add a resource you own.'),
         for(final r in rows(plan['resources']))ListTile(contentPadding:EdgeInsets.zero,title:Text('${r['title']}'),subtitle:Text('${r['instructor']} · ${r['paid']==true?'Paid':'Free'} · Verified ${r['verified_at']}'),trailing:const Icon(Icons.open_in_new),onTap:()=>_open('${r['url']}')),
+      ])),
+      _panel('Private attachments',Column(children:[
+        const Text('PDF, PNG or JPEG · 2 MB each · 10 MB total. Files are not analyzed or sent to AI automatically.'),
+        OutlinedButton.icon(onPressed:_offline||_busy?null:_uploadFile,icon:const Icon(Icons.attach_file),label:const Text('Attach file')),
+        for(final f in _files)ListTile(title:Text('${f['name']}'),subtitle:Text('${f['size']} bytes'),onTap:_offline||_busy?null:()=>_downloadFile(f),trailing:IconButton(tooltip:'Delete attachment',onPressed:_offline||_busy?null:()=>_deleteFile(f),icon:const Icon(Icons.delete_outline))),
       ])),
       OutlinedButton.icon(onPressed:_offline||_busy?null:_addResource,icon:const Icon(Icons.add),label:const Text('Add personal resource')),
       for(final r in rows(_activity['resources']))_panel('${r['title']}',Column(children:[

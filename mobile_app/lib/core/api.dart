@@ -366,6 +366,10 @@ class ApiClient {
       _rpc('sp_goal_timer', {'p_goal': id, 'p_day': day, 'p_task': task, 'p_action': action, 'p_seconds': seconds});
   Future<Map<String, dynamic>> goalResource(String id, String action, {String? resourceId, Map<String, dynamic> data = const {}}) =>
       _rpc('sp_goal_resource', {'p_goal': id, 'p_action': action, 'p_id': resourceId, 'p_data': data});
+  Future<Map<String, dynamic>> goalFile(String goal, String action, {String? id, String? name, String? mime, String? content}) =>
+      _rpc('sp_goal_file', {'p_goal':goal,'p_action':action,'p_id':id,'p_name':name,'p_mime':mime,'p_content':content});
+  Future<Map<String, dynamic>> goalSchedule(String goal, int days, int minutes, {String? token}) =>
+      _rpc('sp_goal_schedule', {'p_goal':goal,'p_duration':days,'p_minutes':minutes,'p_token':token});
   Future<Map<String, dynamic>> goalReminder(String date, String time) => _rpc('sp_goal_reminder', {'p_date':date, 'p_time':time});
   Future<Map<String, dynamic>> aiPrivacy() => _rpc('sp_ai_privacy_get');
   Future<void> setAiPrivacy(String? provider, bool adult, bool personalization) async {

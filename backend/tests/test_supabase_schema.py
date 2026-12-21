@@ -490,3 +490,37 @@ def test_goal_concurrent_creation(conn,db_url):
                 return False
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(lambda _:create(),range(2)))==[False,True]
+
+
+def test_goal_files_and_schedule_preview(conn):
+    a,b = _signup(conn,"goal-file-a@example.invalid"),_signup(conn,"goal-file-b@example.invalid")
+    gid=_create_goal(conn,a)["id"]
+    _as(conn,a,"select sp_goal_status(%s,'active')",(gid,))
+    file_id=_as(conn,a,"select sp_goal_file(%s,'add',null,'syllabus.pdf','application/pdf','JVBERi0xLjQK')",(gid,))["id"]
+    assert _as(conn,a,"select sp_goal_file(%s,'list')",(gid,))["items"][0]["id"]==file_id
+    assert _as(conn,a,"select sp_goal_file(%s,'download',%s)",(gid,file_id))["content"]=="JVBERi0xLjQK"
+    for action in ("list","download","delete"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn,b,"select sp_goal_file(%s,%s,%s)",(gid,action,file_id))
+    with pytest.raises(errors.RaiseException):
+        _as(conn,a,"select sp_goal_file(%s,'add',null,'fake.pdf','application/pdf','aGVsbG8=')",(gid,))
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select count(*) from sp_goal_files")
+    _as(conn,a,"select sp_goal_task_state(%s,1,0,'completed',null,'private note')",(gid,))
+    preview=_as(conn,a,"select sp_goal_schedule(%s,6,90)",(gid,))
+    assert preview["added_days"]==2
+    _as(conn,a,"select sp_goal_task_state(%s,2,0,'in_progress',null,'new note')",(gid,))
+    with pytest.raises(errors.RaiseException):
+        _as(conn,a,"select sp_goal_schedule(%s,6,90,%s)",(gid,preview["token"]))
+    preview=_as(conn,a,"select sp_goal_schedule(%s,6,90)",(gid,))
+    _as(conn,a,"select sp_goal_schedule(%s,6,90,%s)",(gid,preview["token"]))
+    goal=_as(conn,a,"select sp_goals_list()")["items"][0]
+    assert len(goal["plan"]["days"])==6 and goal["plan"]["days"][0]["tasks"][0]["duration_minutes"]==60
+    assert goal["plan"]["days"][5]["total_minutes"]==90
+    _as(conn,a,"select sp_goal_task_state(%s,6,0,'in_progress',null,'keep')",(gid,))
+    with pytest.raises(errors.RaiseException):
+        _as(conn,a,"select sp_goal_schedule(%s,4,90)",(gid,))
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,b,"select sp_goal_schedule(%s,6,90)",(gid,))
+    _as(conn,a,"select sp_goal_delete(%s)",(gid,))
+    assert conn.execute("select count(*) from sp_goal_files where goal_id=%s",(gid,)).fetchone()[0]==0
