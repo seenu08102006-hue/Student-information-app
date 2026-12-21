@@ -184,8 +184,9 @@ void main() {
           PagedEventList(
             emptyTitle: 'Empty',
             loader: (page) async {
-              if (page == 2 && attempts++ == 0)
+              if (page == 2 && attempts++ == 0) {
                 throw ApiException('Check your connection.');
+              }
               return FeedPage(
                 items: page == 1
                     ? [_event(1, 'First')]
