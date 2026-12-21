@@ -13,6 +13,7 @@ plugins {
 val keyProperties = Properties()
 val keyPropertiesFile = rootProject.file("key.properties")
 val hasReleaseKey = keyPropertiesFile.exists()
+val stagingBuild = System.getenv("STUDENTSPHERE_STAGING") == "true"
 if (hasReleaseKey) {
     keyPropertiesFile.inputStream().use { keyProperties.load(it) }
 }
@@ -35,7 +36,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.studentpulse.studentpulse"
+        applicationId = if (stagingBuild) "com.studentpulse.studentpulse.staging" else "com.studentpulse.studentpulse"
+        manifestPlaceholders["appLabel"] = if (stagingBuild) "StudentSphere Staging" else "StudentSphere"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

@@ -57,6 +57,8 @@ def apply_schema() -> None:
         # placeholders.
         with conn.connection.dbapi_connection.cursor() as cursor:
             cursor.execute(sql)
+            for migration in sorted(SCHEMA_FILE.parent.joinpath("migrations").glob("*.sql")):
+                cursor.execute(migration.read_text(encoding="utf-8"))
         conn.execute(text("delete from public.sp_labels"))
         conn.execute(
             text(

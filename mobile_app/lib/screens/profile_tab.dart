@@ -527,6 +527,9 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
             onTap: _sendingTest ? null : _sendTest,
           ),
           const SizedBox(height: 26),
+          const SectionLabel('Learning'),
+          _Tile(icon: Icons.flag_outlined, label: 'My Goals', onTap: () => context.push('/goals')),
+          const SizedBox(height: 26),
           const SectionLabel('Account'),
           _Tile(
             icon: user.isPremium
