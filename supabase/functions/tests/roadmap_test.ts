@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {input,template,plan,validatePhases} from "../_shared/ai/roadmap.ts";
-import {provider,prompt} from "../_shared/ai/providers.ts";
+import {input,template,plan,TemplateRoadmapGenerator, type RoadmapGenerator} from "../_shared/ai/roadmap.ts";
 const base={domain:"python",objective:"Learn Python",duration:4,daily_minutes:60,start_date:"2026-12-21",level:"beginner",language:"English"};
 for(const duration of [4,365])test(`all ${duration} days immediately available`,()=>{
  const g=input({...base,duration});const p=plan(g,template(g,[]),[]);
@@ -16,36 +15,38 @@ test("schedule and rest days fit available time",()=>{
 test("invalid duration, domain, date, time rejected",()=>{
  for(const extra of [{duration:3},{duration:366},{domain:"python,java"},{daily_minutes:0},{start_date:"2026-02-30"},{rest_days:[0,1,2,3,4,5,6]}])assert.throws(()=>input({...base,...extra}));
 });
-test("model cannot invent resource IDs or duplicate concepts",()=>{
- assert.throws(()=>validatePhases({phases:[{topic:"A",objective:"B",practice:"C",resource_ids:["unknown"]},{topic:"B",objective:"B",practice:"C",resource_ids:[]}]},[],4));
- assert.throws(()=>validatePhases({phases:[{topic:"A",objective:"B",practice:"C",resource_ids:[]},{topic:"A",objective:"B",practice:"C",resource_ids:[]}]},[],4));
+
+const generator:RoadmapGenerator=new TemplateRoadmapGenerator();
+test("manual course modules stay in order, skip completed and never disappear in short plans",async()=>{
+ const modules=["Introduction","Functions","Collections","Testing","Project","Advanced"];
+ const g=input({...base,resource_preference:"owned",course_modules:modules.join("\n"),completed_modules:"Introduction",rest_days:[1,2]});
+ const p=await generator.generate(g,[]);
+ const objectives=p.phases.map(x=>x.objective).join(" ");
+ assert.ok(!objectives.includes("Introduction"));
+ for(const m of modules.slice(1))assert.ok(objectives.includes(m));
+ assert.equal(p.days.length,4);
+ assert.ok(!objectives.includes("Variables and data types"));
 });
-test("mock provider and config policy",async()=>{
- const g=input(base), ai=provider(k=>({AI_PROVIDER:"mock",AI_DEVELOPMENT:"true"} as Record<string,string>)[k]);
- const r=await ai.generate("",g,[]);assert.equal(r.inputTokens,0);assert.ok(validatePhases(r.value,[],4).length);
- assert.throws(()=>provider(k=>({AI_PROVIDER:"gemini",AI_MODEL:"gemini-3.1-flash-lite",GEMINI_API_KEY:"fake"} as Record<string,string>)[k]));
- assert.throws(()=>provider(k=>({AI_PROVIDER:"openai",AI_MODEL:"unknown",AI_HOSTED_APPROVED:"true",OPENAI_API_KEY:"fake"} as Record<string,string>)[k]));
+test("free curated resources only; deterministic without models or network",async()=>{
+ const g=input(base);
+ const resources=[{id:"free",title:"Python",url:"https://docs.python.org/3/tutorial/",topics:["python","functions"],difficulty:"beginner",language:"English",paid:false},{id:"paid",title:"Paid",url:"https://example.com",topics:["python"],difficulty:"beginner",language:"English",paid:true}];
+ const p=await generator.generate(g,resources);
+ assert.deepEqual(p,await generator.generate(g,resources));
+ assert.deepEqual(p.resources.map(x=>x.id),["free"]);
+ assert.ok(p.days.some(d=>d.learning_objective.includes("Small application")));
 });
-test("private course excluded from hosted prompt",()=>{
- const g=input({...base,course:"private secret",course_modules:"private module",objective:"Learn Python contact xyz@example.com",course_url:"https://example.com/course"});
- const p=prompt(g,[]);assert.ok(!p.includes("private secret"));assert.ok(!p.includes("private module"));assert.ok(!p.includes("xyz@example.com"));assert.ok(!p.includes("example.com/course"));
-});
-test("manual remaining modules incorporated without inventing links",()=>{
- const g=input({...base,resource_preference:"owned",course_modules:"Introduction\nFunctions",completed_modules:"Introduction"});
- assert.equal(template(g,[])[0].topic,"Functions");
+test("no study day and empty manual course are rejected",async()=>{
+ await assert.rejects(async()=>generator.generate(input({...base,rest_days:[1,2,3,4]}),[]));
+ await assert.rejects(async()=>generator.generate(input({...base,resource_preference:"owned"}),[]));
+ assert.throws(()=>input({...base,resource_preference:"paid"}));
 });
 
-import {feature,safeText,validateAnswer} from "../_shared/ai/assistant.ts";
-test("assistant inputs reject credentials and unverified URLs",()=>{
- assert.throws(()=>safeText("password: mysecret"));
- assert.throws(()=>safeText("https://example.com/private"));
- assert.throws(()=>feature("unknown"));
- assert.throws(()=>validateAnswer("assistant",{answer:"https://example.com"}));
- assert.deepEqual(validateAnswer("assistant",{answer:"Review concepts."}),{answer:"Review concepts."});
-});
-test("quiz output validates each choice and answer",()=>{
- const questions=[1,2,3].map(i=>({question:"Q"+i,choices:["A","B","C","D"],correct:1,explanation:"B"}));
- assert.deepEqual(validateAnswer("quiz",{questions}),{questions});
- assert.throws(()=>validateAnswer("quiz",{questions:[...questions,{...questions[0]}]}));
- assert.throws(()=>validateAnswer("quiz",{questions:questions.map(q=>({...q,correct:4}))}));
+import {readFileSync} from "node:fs";
+test("Phase 1 generation has no external provider path and assistant is retired",()=>{
+ const edge=readFileSync(new URL("../generate-roadmap/index.ts",import.meta.url),"utf8");
+ const assistant=readFileSync(new URL("../goal-assistant/index.ts",import.meta.url),"utf8");
+ assert.ok(edge.includes("new TemplateRoadmapGenerator()"));
+ assert.doesNotMatch(edge,/AI_ENABLED|use_ai|providers\.ts|sp_ai_reserve|\.generate\(prompt/);
+ assert.doesNotMatch(assistant,/fetch\(|provider\(|Deno\.env/);
+ assert.ok(assistant.includes("410"));
 });

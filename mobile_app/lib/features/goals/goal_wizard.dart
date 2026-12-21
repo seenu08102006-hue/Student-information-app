@@ -22,9 +22,8 @@ String goalRequestKey() {
 }
 
 class GoalWizard extends StatefulWidget {
-  const GoalWizard({super.key, required this.onGenerate, required this.aiAllowed});
-  final Future<void> Function(Map<String,dynamic>, String, bool) onGenerate;
-  final bool aiAllowed;
+  const GoalWizard({super.key, required this.onGenerate});
+  final Future<void> Function(Map<String,dynamic>, String) onGenerate;
   @override
   State<GoalWizard> createState() => _GoalWizardState();
 }
@@ -33,7 +32,7 @@ class _GoalWizardState extends State<GoalWizard> {
   int _step = 0;
   String? _domain;
   String _query = '', _level = 'beginner', _preference='free';
-  bool _busy=false, _ai=false;
+  bool _busy=false;
   String? _error;
   String? _key;
   DateTime _start=DateTime.now();
@@ -44,11 +43,11 @@ class _GoalWizardState extends State<GoalWizard> {
     _language=TextEditingController(text:'English'), _schedule=TextEditingController(),
     _reminder=TextEditingController(), _course=TextEditingController(), _url=TextEditingController(),
     _modules=TextEditingController(), _platform=TextEditingController(), _teacher=TextEditingController(),
-    _courseDuration=TextEditingController(), _completed=TextEditingController(), _budget=TextEditingController(text:'0');
+    _courseDuration=TextEditingController(), _completed=TextEditingController();
 
   @override
   void dispose() {
-    for (final c in [_custom,_objective,_learned,_duration,_minutes,_weekend,_language,_schedule,_reminder,_course,_url,_modules,_platform,_teacher,_courseDuration,_completed,_budget]) { c.dispose(); }
+    for (final c in [_custom,_objective,_learned,_duration,_minutes,_weekend,_language,_schedule,_reminder,_course,_url,_modules,_platform,_teacher,_courseDuration,_completed ]) { c.dispose(); }
     super.dispose();
   }
   Widget field(String title, TextEditingController c, {int max=500, bool numeric=false, int lines=1}) =>
@@ -66,8 +65,7 @@ class _GoalWizardState extends State<GoalWizard> {
       case 4: return m!=null&&m>=15&&m<=720&&w!=null&&w>=15&&w<=720&&_rest.length<7&&_language.text.trim().isNotEmpty&&(_reminder.text.isEmpty||RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(_reminder.text));
       case 5:
        final url=Uri.tryParse(_url.text);
-       final budget=double.tryParse(_budget.text);
-       return (_url.text.isEmpty||(url!=null&&url.scheme=='https'&&url.host.isNotEmpty&&url.userInfo.isEmpty))&&budget!=null&&budget.isFinite&&budget>=0&&budget<=1000000;
+       return (_url.text.isEmpty||(url!=null&&url.scheme=='https'&&url.host.isNotEmpty&&url.userInfo.isEmpty))&&(_preference!='owned'||_modules.text.trim().isNotEmpty);
       default: return true;
     }
   }
@@ -84,11 +82,11 @@ class _GoalWizardState extends State<GoalWizard> {
         'duration':int.parse(_duration.text),'start_date':goalDate(_start),
         'daily_minutes':int.parse(_minutes.text),'weekend_minutes':int.parse(_weekend.text),
         'rest_days':_rest.toList(),'language':_language.text,'schedule':_schedule.text,
-        'reminder':_reminder.text,'resource_preference':_preference,'budget':double.parse(_budget.text),
+        'reminder':_reminder.text,'resource_preference':_preference,'budget':0,
         'course':_course.text,'course_url':_url.text,'course_modules':_modules.text,
         'course_platform':_platform.text,'instructor':_teacher.text,'course_duration':_courseDuration.text,
         'completed_modules':_completed.text,
-      },_key!,_ai);
+      },_key!);
       if(mounted)Navigator.of(context).pop();
     }catch(e){if(mounted)setState(()=>_error=e.toString());}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -124,14 +122,12 @@ class _GoalWizardState extends State<GoalWizard> {
           field('Preferred session time / schedule',_schedule,max:200),field('Reminder time (HH:MM, optional)',_reminder,max:5),field('Learning language',_language,max:50),
         ],
         if(_step==5)...[
-          const SizedBox(height:12), for(final e in {'owned':'I already have a course','free':'Completely free resources','paid':'Paid course recommendations','mixed':'Combine free and paid resources'}.entries)
+          const SizedBox(height:12), for(final e in {'owned':'Use my own course curriculum','free':'Use free curated resources'}.entries)
             ListTile(contentPadding:EdgeInsets.zero,leading:Icon(_preference==e.key?Icons.radio_button_checked:Icons.radio_button_unchecked),title:Text(e.value),onTap:()=>setState(()=>_preference=e.key)),
-          if(_preference=='owned'||_preference=='mixed')...[
+          if(_preference=='owned')...[
             field('Course name',_course,max:200),field('Platform',_platform,max:100),field('Instructor/channel',_teacher,max:100),field('Official HTTPS course URL',_url,max:2000),field('Course duration',_courseDuration,max:100),field('Remaining curriculum (one module per line)',_modules,max:3000,lines:5),field('Completed modules (one per line)',_completed,max:1000,lines:3),
             const Text('Private course details stay in your account. Do not enter credentials or restricted lesson content.'),
           ],
-          if(_preference=='paid'||_preference=='mixed')field('Maximum course budget (INR)',_budget,numeric:true,max:7),
-          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Use advanced AI if available'),subtitle:Text(widget.aiAllowed?'Uses your approved external processing preference.':'Pro and eligible external AI consent are required.'),value:_ai,onChanged:widget.aiAllowed?(v)=>setState(()=>_ai=v):null),
         ],
 
       ])),

@@ -1,4 +1,4 @@
-name: Goals and AI
+name: My Goals Phase 1
 on:
   pull_request:
     paths: ["supabase/functions/**", "supabase/migrations/**", ".github/workflows/goals.yml"]

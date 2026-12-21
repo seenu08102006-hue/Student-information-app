@@ -26,9 +26,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
   List<Event> _matches=[];
   Json _activity={};
   List<Json> _files=[];
-  List<Json> _aiHistory=[];
   static const _fileChannel=MethodChannel('studentsphere/goal_files');
-  Json _privacy={};
   String? _selected, _error;
   bool _loading=true,_busy=false,_offline=false;
   late final String _owner;
@@ -70,22 +68,20 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       final ids=list.map((g)=>g['id']).toSet();
       final active=list.where((g)=>g['status']!='completed');
       final chosen=ids.contains(desired)?desired:(active.isNotEmpty?active.first['id'] as String:(list.isEmpty?null:list.first['id'] as String));
-      Json activity={},privacy={};
-      List<Json> files=[],aiHistory=[];
+      Json activity={};
+      List<Json> files=[];
       List<Event> matches=[];
       if(chosen!=null){
         activity=await api.goalActivity(chosen);
         files=rows((await api.goalFile(chosen,'list'))['items']);
-        aiHistory=rows((await api.goalAiHistory(chosen,'list'))['items']);
         final goal=list.firstWhere((g)=>g['id']==chosen), domain=goal['domain'] as String;
         const mapped={'ai':'ai','ml':'ai','deep_learning':'ai','generative_ai':'ai','agentic_ai':'ai','data_science':'data_science','web':'web','flutter':'mobile','cybersecurity':'cybersecurity','cloud':'cloud','devops':'cloud','mlops':'ai','software':'cse','dsa':'cse','python':'cse','java':'cse','design':'design','management':'management','research':'general'};
         if(goal['status']=='active'&&mapped.containsKey(domain)){
           try{matches=(await api.explore(domain:mapped[domain],pageSize:5)).items;}catch(_){}
         }
       }
-      try{privacy=await api.aiPrivacy();}catch(_){}
       if(!_sameUser)return;
-      setState((){_goals=list;_selected=chosen;_activity=activity;_files=files;_aiHistory=aiHistory;_privacy=privacy;_matches=matches;_error=null;_offline=false;_loading=false;});
+      setState((){_goals=list;_selected=chosen;_activity=activity;_files=files;_matches=matches;_error=null;_offline=false;_loading=false;});
       try{final storage=ref.read(storageProvider);await storage.write(key:_cache,value:jsonEncode({'items':list,'selected':chosen,'activity':activity}));if(!_sameUser)await storage.delete(key:_cache);}catch(_){}
     } catch(e) {
       if(!_sameUser)return;
@@ -137,9 +133,8 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       setState((){_selected=current.first['id'] as String;_day=1;_tab=0;});await _load();return;
     }
     await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>GoalWizard(
-      aiAllowed:ref.read(userProvider).isPremium&&_privacy['personalization']==true&&_privacy['adult_confirmed']==true,
-      onGenerate:(goal,key,ai)async{
-        final result=await ref.read(apiProvider).generateGoal(goal,key,ai);
+      onGenerate:(goal,key)async{
+        final result=await ref.read(apiProvider).generateGoal(goal,key);
         if(!_sameUser)return;
         final id=object(result['goal'])['id'] as String;
         await _load(selected:id);
@@ -159,23 +154,13 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
     if(!mounted)return;
     await _mutate(()async{await ref.read(apiProvider).goalStatus(id,status);if(status=='paused'||status=='completed')await Notifications.instance.cancelGoalReminder();});
   }
-  Future<void> _privacyDialog()async {
-    bool consent=_privacy['personalization']==true,adult=_privacy['adult_confirmed']==true;
-    final saved=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setLocal)=>AlertDialog(
-      title:const Text('AI privacy'),content:Column(mainAxisSize:MainAxisSize.min,children:[
-        const Text('Template plans work without external AI. If enabled, OpenAI may process your learning objective and selected learning preferences. Private course details are excluded. Do not enter personal information in learning objectives.'),
-        CheckboxListTile(value:adult,title:const Text('I confirm I am 18 or older'),onChanged:(v)=>setLocal(()=>adult=v??false)),
-        CheckboxListTile(value:consent,title:const Text('Allow OpenAI processing'),onChanged:adult?(v)=>setLocal(()=>consent=v??false):null),
-      ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save'))])));
-    if(saved==true&&mounted)await _mutate(()=>ref.read(apiProvider).setAiPrivacy(adult&&consent?'openai':null,adult,adult&&consent));
-  }
   Future<void> _export()async {
     try {
       if(_offline){_alert('Connect to export complete learning history.');return;}
       final activity=<String,dynamic>{};
       for(final goal in _goals){final id=goal['id'] as String;final api=ref.read(apiProvider);activity[id]={'activity':await api.goalActivity(id),'attachments':await api.goalFile(id,'list'),'assistant':await api.goalAiHistory(id,'list')};}
       if(!mounted)return;
-      final data={'goals':_goals,'activity':activity,'privacy':_privacy};
+      final data={'goals':_goals,'activity':activity,'privacy':await ref.read(apiProvider).aiPrivacy()};
       final approved=await _confirm('Copy private learning data?','Your learning data will be copied to the clipboard, where other apps may read it. Only paste it somewhere you trust.');
       if(approved){await Clipboard.setData(ClipboardData(text:const JsonEncoder.withIndent('  ').convert(data)));_alert('Learning data copied.');}
     }catch(_){_alert('Could not export data.');}
@@ -195,7 +180,6 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       const SizedBox(height:8),Text('${g['duration']} days · ${g['start_date']} to ${_days.isEmpty?'':_days.last['date']} · $status'),
       const SizedBox(height:14),LinearProgressIndicator(value:_total==0?0:(_done/_total).clamp(0.0,1.0).toDouble()),
       const SizedBox(height:12),Row(children:[_stat('Tasks done','$_done/$_total'),_stat('Planned hours',((plan['planned_minutes'] as num? ?? 0)/60).toStringAsFixed(1)),_stat('Studied hours',(_actual/3600).toStringAsFixed(1))]),
-      if('${plan['generation_notice']??''}'.isNotEmpty)_panel('Generation status',Text('${plan['generation_notice']}')),
       _panel('Expected outcome',Text('${plan['outcome']??''}\n${plan['scope_note']??''}')),
       if(_matches.isNotEmpty)_panel('Related opportunities',Column(children:[
         for(final event in _matches)ListTile(contentPadding:EdgeInsets.zero,title:Text(event.title),subtitle:Text('Matches your ${label(g)} learning domain · ${event.categoryLabel}'),trailing:const Icon(Icons.chevron_right),onTap:()=>context.push('/event/${event.id}',extra:event))
@@ -235,7 +219,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
     try{
       final picked=await _fileChannel.invokeMapMethod<String,dynamic>('pick');
       if(picked==null||!_sameUser||id!=_selected)return;
-      if(!await _confirm('Save private attachment?','This file is stored in your private goal, not sent to an AI provider. Only upload documents you have permission to store.'))return;
+      if(!await _confirm('Save private attachment?','This file is stored in your private goal, not shared with external processors. Only upload documents you have permission to store.'))return;
       if(!_sameUser||id!=_selected)return;
       await _mutate(()async{await ref.read(apiProvider).goalFile(id,'add',name:picked['name'] as String,mime:picked['mime'] as String,content:base64Encode(picked['bytes'] as List<int>));});
     }catch(_){_alert('Could not attach file. Use a PDF, PNG or JPEG up to 2 MB.');}
@@ -343,7 +327,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
         for(final r in rows(plan['resources']))ListTile(contentPadding:EdgeInsets.zero,title:Text('${r['title']}'),subtitle:Text('${r['instructor']} · ${r['paid']==true?'Paid':'Free'} · Verified ${r['verified_at']}'),trailing:const Icon(Icons.open_in_new),onTap:()=>_open('${r['url']}')),
       ])),
       _panel('Private attachments',Column(children:[
-        const Text('PDF, PNG or JPEG · 2 MB each · 10 MB total. Files are not analyzed or sent to AI automatically.'),
+        const Text('PDF, PNG or JPEG · 2 MB each · 10 MB total. Files are stored privately for your own reference.'),
         OutlinedButton.icon(onPressed:_offline||_busy?null:_uploadFile,icon:const Icon(Icons.attach_file),label:const Text('Attach file')),
         for(final f in _files)ListTile(title:Text('${f['name']}'),subtitle:Text('${f['size']} bytes'),onTap:_offline||_busy?null:()=>_downloadFile(f),trailing:IconButton(tooltip:'Delete attachment',onPressed:_offline||_busy?null:()=>_deleteFile(f),icon:const Icon(Icons.delete_outline))),
       ])),
@@ -351,64 +335,6 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       for(final r in rows(_activity['resources']))_panel('${r['title']}',Column(children:[
         Text('${r['notes']}'),Text('Assigned to day ${r['day_number']??'Any'} · user supplied'),
         Wrap(children:[TextButton(onPressed:()=>_open('${r['url']}'),child:const Text('Open')),TextButton(onPressed:_offline||_busy?null:()=>_mutate(()async{await ref.read(apiProvider).goalResource(_selected!,'complete',resourceId:r['id'] as String,data:{'completed':r['completed']!=true});}),child:Text(r['completed']==true?'Reopen':'Mark complete')),TextButton(onPressed:_offline||_busy?null:()=>_mutate(()async{await ref.read(apiProvider).goalResource(_selected!,'delete',resourceId:r['id'] as String);}),child:const Text('Remove'))])
-      ])),
-    ]);
-  }
-  Future<void> _askTutor(String feature) async {
-    final id=_selected;
-    if(id==null||_offline||_busy)return;
-    final controller=TextEditingController();
-    final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:Text(feature=='quiz'?'Create a practice quiz':feature=='course_analysis'?'Analyze curriculum':'Ask the learning assistant'),
-      content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        const Text('Only the selected domain and the text you enter will be sent to the configured AI provider. Do not enter personal information, credentials or copyrighted course content.'),
-        TextField(controller:controller,maxLength:2000,maxLines:5,decoration:InputDecoration(labelText:feature=='course_analysis'?'Your own summary of course modules':'Concept or question')),
-      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Send to AI'))]));
-    final question=controller.text.trim();controller.dispose();
-    if(approved!=true||question.isEmpty||!_sameUser||id!=_selected)return;
-    final key=goalRequestKey();
-    await _mutate(()async{await ref.read(apiProvider).goalAi(id,key,feature,question);});
-  }
-  Future<void> _takeQuiz(Json entry) async {
-    final id=_selected;if(id==null||_offline||_busy)return;
-    final questions=rows(object(entry['result'])['questions']);
-    final answers=List<int>.filled(questions.length,-1);
-    final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(
-      title:const Text('Practice quiz'),content:SizedBox(width:420,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        for(int i=0;i<questions.length;i++)...[
-          Text('${i+1}. ${questions[i]['question']}',style:Theme.of(ctx).textTheme.titleMedium),
-          for(int j=0;j<(questions[i]['choices'] as List).length;j++)ListTile(
-            dense:true,leading:Icon(answers[i]==j?Icons.radio_button_checked:Icons.radio_button_unchecked),title:Text('${(questions[i]['choices'] as List)[j]}'),onTap:()=>local(()=>answers[i]=j)),
-        ]
-      ]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:answers.contains(-1)?null:()=>Navigator.pop(ctx,true),child:const Text('Submit'))])));
-    if(ok!=true||!_sameUser||id!=_selected)return;
-    await _mutate(()async{
-      final score=await ref.read(apiProvider).goalAiHistory(id,'grade',itemId:entry['id'] as String,answers:answers);
-      _alert('Quiz score: ${score['score']}/${score['total']}');
-    });
-  }
-  Widget _tutor(Json g) {
-    final allowed=ref.read(userProvider).isPremium&&_privacy['adult_confirmed']==true&&_privacy['personalization']==true&&['active','paused'].contains(g['status'])&&!_busy&&!_offline;
-    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      _panel('AI learning assistant',Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Text('Pro · external AI is optional and usage-limited. Enable AI privacy consent to send your own questions.'),
-        Wrap(spacing:8,children:[
-          FilledButton(onPressed:allowed?()=>_askTutor('assistant'):null,child:const Text('Ask tutor')),
-          OutlinedButton(onPressed:allowed?()=>_askTutor('quiz'):null,child:const Text('Generate quiz')),
-          OutlinedButton(onPressed:allowed?()=>_askTutor('course_analysis'):null,child:const Text('Analyze curriculum')),
-        ]),
-      ])),
-      if(_aiHistory.isNotEmpty)TextButton(onPressed:_offline||_busy?null:()async{
-        final id=_selected;
-        if(id!=null&&await _confirm('Clear AI history?','Your assistant conversations and quiz results for this goal will be removed.')&&_sameUser&&id==_selected)await _mutate(()async{await ref.read(apiProvider).goalAiHistory(id,'clear');});
-      },child:const Text('Clear AI history')),
-      for(final entry in _aiHistory)_panel('${entry['question']}',Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        if(entry['feature']!='quiz')SelectableText('${object(entry['result'])['answer']??''}'),
-        if(entry['feature']=='quiz')...[
-          Text(entry['score']==null?'Not attempted':'Score: ${entry['score']}/${entry['total']}'),
-          OutlinedButton(onPressed:_offline||_busy?null:()=>_takeQuiz(entry),child:const Text('Take quiz')),
-          if(entry['score']!=null)for(final q in rows(object(entry['result'])['questions']))ListTile(title:Text('${q['question']}'),subtitle:Text('Answer: ${(q['choices'] as List)[q['correct'] as int]}\n${q['explanation']}')),
-        ],
       ])),
     ]);
   }
@@ -435,7 +361,6 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
   Widget build(BuildContext context){
     final g=_goal; final hasGoal=_goals.any((x)=>x['status']!='completed');
     return Scaffold(appBar:AppBar(title:const Text('My Goals'),actions:[
-      IconButton(tooltip:'AI privacy',onPressed:_busy||_offline?null:_privacyDialog,icon:const Icon(Icons.privacy_tip_outlined)),
       IconButton(tooltip:'Export learning data',onPressed:_goals.isEmpty?null:_export,icon:const Icon(Icons.download_outlined)),
       IconButton(tooltip:'Refresh',onPressed:_busy?null:()=>_load(),icon:const Icon(Icons.refresh)),
     ]),body:_loading?const Center(child:CircularProgressIndicator()):RefreshIndicator(onRefresh:()=>_load(),child:ListView(padding:const EdgeInsets.all(16),physics:const AlwaysScrollableScrollPhysics(),children:[
@@ -445,7 +370,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       if(_goals.isNotEmpty)DropdownButton<String>(isExpanded:true,value:_selected,items:_goals.map((x)=>DropdownMenuItem<String>(value:x['id'] as String,child:Text('${label(x)} · ${x['status']}',overflow:TextOverflow.ellipsis))).toList(),onChanged:_offline||_busy?null:(v){setState((){_selected=v;_day=1;_tab=0;});_load(selected:v);}),
       if(g==null)const Padding(padding:EdgeInsets.symmetric(vertical:40),child:Center(child:Text('Build a study plan for a domain you want to master.'))),
       if(g!=null)...[
-        SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:List.generate(7,(i)=>Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(['Overview','Today','Roadmap','Resources','Calendar','Analytics','AI Tutor'][i]),selected:_tab==i,onSelected:(_)=>setState((){_tab=i;if(i==1){final today=goalDate(DateTime.now());final match=_days.where((d)=>d['date']==today);if(match.isNotEmpty)_day=match.first['day_number'] as int;}})))))),
+        SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:List.generate(6,(i)=>Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(['Overview','Today','Roadmap','Resources','Calendar','Analytics'][i]),selected:_tab==i,onSelected:(_)=>setState((){_tab=i;if(i==1){final today=goalDate(DateTime.now());final match=_days.where((d)=>d['date']==today);if(match.isNotEmpty)_day=match.first['day_number'] as int;}})))))),
         const SizedBox(height:12),
         if(_tab==0)_overview(g),
         if(_tab==1)_daily(g),
@@ -453,7 +378,6 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
         if(_tab==3)_resources(g),
         if(_tab==4)Wrap(spacing:6,runSpacing:6,children:_days.map((d)=>ActionChip(label:Text('${d['date']} · D${d['day_number']}'),onPressed:()=>setState((){_day=d['day_number'] as int;_tab=1;}))).toList()),
         if(_tab==5)_analytics(),
-        if(_tab==6)_tutor(g),
       ],
       if(_goals.any((x)=>x['status']=='completed'))const Padding(padding:EdgeInsets.only(top:16),child:Text('Completed goals are listed in your private history above.')),
     ])));

@@ -11,7 +11,7 @@ void main() {
   });
 
   testWidgets('wizard requires a single domain before continuing', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: GoalWizard(aiAllowed: false, onGenerate: (_, _, _) async {})));
+    await tester.pumpWidget(MaterialApp(home: GoalWizard(onGenerate: (_, _) async {})));
     await tester.tap(find.text('Continue'));
     await tester.pump();
     expect(find.text('Check the required fields and allowed range.'), findsOneWidget);

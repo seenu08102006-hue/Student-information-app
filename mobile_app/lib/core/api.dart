@@ -348,9 +348,9 @@ class ApiClient {
 
   // My Goals uses the existing authenticated request/refresh path.
   Future<Map<String, dynamic>> goals() => _rpc('sp_goals_list');
-  Future<Map<String, dynamic>> generateGoal(Map<String, dynamic> goal, String key, bool useAi) async =>
+  Future<Map<String, dynamic>> generateGoal(Map<String, dynamic> goal, String key) async =>
       Map<String, dynamic>.from(await _asUser('POST', '/functions/v1/generate-roadmap',
-        body: {'goal': goal, 'request_key': key, 'use_ai': useAi}) as Map);
+        body: {'goal': goal, 'request_key': key}) as Map);
   Future<void> goalStatus(String id, String status) async {
     await _rpc('sp_goal_status', {'p_goal': id, 'p_status': status});
   }
@@ -370,16 +370,10 @@ class ApiClient {
       _rpc('sp_goal_file', {'p_goal':goal,'p_action':action,'p_id':id,'p_name':name,'p_mime':mime,'p_content':content});
   Future<Map<String, dynamic>> goalSchedule(String goal, int days, int minutes, {String? token}) =>
       _rpc('sp_goal_schedule', {'p_goal':goal,'p_duration':days,'p_minutes':minutes,'p_token':token});
-  Future<Map<String, dynamic>> goalAi(String id, String key, String feature, String question) async =>
-      Map<String,dynamic>.from(await _asUser('POST','/functions/v1/goal-assistant',body:{'goal_id':id,'request_key':key,'feature':feature,'question':question,'consent':true}) as Map);
   Future<Map<String, dynamic>> goalAiHistory(String id,String action,{String? itemId,List<int>? answers}) =>
       _rpc('sp_goal_ai_history',{'p_goal':id,'p_action':action,'p_id':itemId,'p_answers':answers});
   Future<Map<String, dynamic>> goalReminder(String date, String time) => _rpc('sp_goal_reminder', {'p_date':date, 'p_time':time});
   Future<Map<String, dynamic>> aiPrivacy() => _rpc('sp_ai_privacy_get');
-  Future<void> setAiPrivacy(String? provider, bool adult, bool personalization) async {
-    await _rpc('sp_ai_privacy_set', {'p_provider': provider, 'p_adult': adult, 'p_personalization': personalization});
-  }
-
   AuthSession _sessionFrom(dynamic data) {
     if (data is! Map || data['access_token'] == null) {
       throw ApiException('Unexpected answer from the server. Try again.');
