@@ -23,7 +23,7 @@ class AppColors {
   // Text
   static const textPrimary = Color(0xFF172033);
   static const textSecondary = Color(0xFF667085);
-  static const textMuted = Color(0xFF98A2B3);
+  static const textMuted = Color(0xFF667085);
 
   // Roles
   static const primary = navy;
@@ -134,7 +134,8 @@ const categoryIcons = <String, IconData>{
   'news': Icons.newspaper_rounded,
 };
 
-IconData iconForCategory(String key) => categoryIcons[key] ?? Icons.bolt_rounded;
+IconData iconForCategory(String key) =>
+    categoryIcons[key] ?? Icons.bolt_rounded;
 
 /// Icons for the study domains the collector classifies by
 /// (backend/app/processing/taxonomy.py). An unknown domain gets a generic one.
@@ -162,4 +163,5 @@ const domainIcons = <String, IconData>{
   'general': Icons.public_rounded,
 };
 
-IconData iconForDomain(String key) => domainIcons[key] ?? Icons.interests_rounded;
+IconData iconForDomain(String key) =>
+    domainIcons[key] ?? Icons.interests_rounded;

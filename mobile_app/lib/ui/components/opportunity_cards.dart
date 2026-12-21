@@ -7,7 +7,11 @@ import 'badges.dart';
 
 /// The save toggle on every card. Filled purple when saved.
 class BookmarkButton extends StatelessWidget {
-  const BookmarkButton({super.key, required this.active, required this.onPressed});
+  const BookmarkButton({
+    super.key,
+    required this.active,
+    required this.onPressed,
+  });
 
   final bool active;
   final VoidCallback onPressed;
@@ -16,9 +20,9 @@ class BookmarkButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       onPressed: onPressed,
-      visualDensity: VisualDensity.compact,
+      visualDensity: VisualDensity.standard,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
       tooltip: active ? 'Remove from saved' : 'Save',
       icon: AnimatedSwitcher(
         duration: AppMotion.fast,
@@ -104,17 +108,28 @@ class OpportunityCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = AppColors.forCategory(event.category);
     final isSaved = saved ?? event.bookmarked;
-    final hasMeta = event.deadlineLabel.isNotEmpty ||
+    final hasMeta =
+        event.deadlineLabel.isNotEmpty ||
         event.prize.isNotEmpty ||
         event.location.isNotEmpty ||
         event.modeLabel.isNotEmpty ||
         !event.verified;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.screen, 0, AppSpace.screen, AppSpace.sm),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.screen,
+        0,
+        AppSpace.screen,
+        AppSpace.sm,
+      ),
       child: _CardShell(
         onTap: onTap,
-        padding: const EdgeInsets.fromLTRB(AppSpace.md, AppSpace.md, AppSpace.xs, AppSpace.md),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.md,
+          AppSpace.md,
+          AppSpace.xs,
+          AppSpace.md,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -131,7 +146,10 @@ class OpportunityCard extends StatelessWidget {
                         event.subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppText.caption.copyWith(color: accent, fontWeight: FontWeight.w700),
+                        style: AppText.caption.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       const SizedBox(height: 3),
                       Text(
@@ -157,7 +175,10 @@ class OpportunityCard extends StatelessWidget {
                       event.blurb,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: AppText.bodySecondary.copyWith(fontSize: 13.5, height: 1.45),
+                      style: AppText.bodySecondary.copyWith(
+                        fontSize: 13.5,
+                        height: 1.45,
+                      ),
                     ),
                   ],
                   if (reason != null) ...[
@@ -179,9 +200,15 @@ class OpportunityCard extends StatelessWidget {
                             background: AppColors.warningBg,
                           ),
                         if (event.location.isNotEmpty)
-                          MetaPill(icon: Icons.place_outlined, label: event.location),
+                          MetaPill(
+                            icon: Icons.place_outlined,
+                            label: event.location,
+                          ),
                         if (event.modeLabel.isNotEmpty)
-                          MetaPill(icon: Icons.wifi_tethering_rounded, label: event.modeLabel),
+                          MetaPill(
+                            icon: Icons.wifi_tethering_rounded,
+                            label: event.modeLabel,
+                          ),
                         if (!event.verified)
                           const MetaPill(
                             icon: Icons.info_outline_rounded,
@@ -197,20 +224,29 @@ class OpportunityCard extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          [event.sourceLabel, event.relativeTime]
-                              .where((s) => s.isNotEmpty)
-                              .join(' · '),
+                          [
+                            event.sourceLabel,
+                            event.relativeTime,
+                          ].where((s) => s.isNotEmpty).join(' · '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppText.caption.copyWith(color: AppColors.textMuted),
+                          style: AppText.caption.copyWith(
+                            color: AppColors.textMuted,
+                          ),
                         ),
                       ),
                       Text(
                         'View details',
                         style: AppText.caption.copyWith(
-                            color: AppColors.purple, fontWeight: FontWeight.w700),
+                          color: AppColors.purple,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                      const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.purple),
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: AppColors.purple,
+                      ),
                     ],
                   ),
                 ],
@@ -255,7 +291,12 @@ class FeatureCard extends StatelessWidget {
       width: width,
       height: height,
       radius: AppRadii.feature,
-      padding: const EdgeInsets.fromLTRB(AppSpace.md, AppSpace.md, AppSpace.xs, AppSpace.md),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.md,
+        AppSpace.md,
+        AppSpace.xs,
+        AppSpace.md,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -268,16 +309,24 @@ class FeatureCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      event.categoryLabel.isEmpty ? event.category : event.categoryLabel,
+                      event.categoryLabel.isEmpty
+                          ? event.category
+                          : event.categoryLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppText.caption.copyWith(color: accent, fontWeight: FontWeight.w700),
+                      style: AppText.caption.copyWith(
+                        color: accent,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     Text(
                       event.sourceLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppText.caption.copyWith(color: AppColors.textMuted, fontSize: 11.5),
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textMuted,
+                        fontSize: 11.5,
+                      ),
                     ),
                   ],
                 ),
@@ -288,7 +337,12 @@ class FeatureCard extends StatelessWidget {
           const SizedBox(height: AppSpace.sm),
           Padding(
             padding: const EdgeInsets.only(right: AppSpace.xs),
-            child: Text(event.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.cardTitle),
+            child: Text(
+              event.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.cardTitle,
+            ),
           ),
           if (event.organizer.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -315,15 +369,22 @@ class FeatureCard extends StatelessWidget {
                   DeadlineBadge(event: event, dense: true)
                 else
                   Flexible(
-                    child: Text(event.relativeTime,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.caption.copyWith(color: AppColors.textMuted)),
+                    child: Text(
+                      event.relativeTime,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textMuted,
+                      ),
+                    ),
                   ),
                 if (event.modeLabel.isNotEmpty) ...[
                   const SizedBox(width: 6),
                   Flexible(
-                    child: MetaPill(icon: Icons.wifi_tethering_rounded, label: event.modeLabel),
+                    child: MetaPill(
+                      icon: Icons.wifi_tethering_rounded,
+                      label: event.modeLabel,
+                    ),
                   ),
                 ],
               ],
@@ -357,7 +418,9 @@ class CompactOpportunityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = AppColors.forCategory(event.category);
-    final byline = event.organizer.isNotEmpty ? event.organizer : event.sourceLabel;
+    final byline = event.organizer.isNotEmpty
+        ? event.organizer
+        : event.sourceLabel;
     return _CardShell(
       onTap: onTap,
       width: width,
@@ -371,23 +434,37 @@ class CompactOpportunityCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 0, 2, 0),
             decoration: BoxDecoration(
               color: AppColors.tintForCategory(event.category),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadii.lg - 1)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(AppRadii.lg - 1),
+              ),
             ),
             child: Row(
               children: [
                 Container(
                   width: 34,
                   height: 34,
-                  decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                  child: Icon(iconForCategory(event.category), size: 18, color: accent),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    iconForCategory(event.category),
+                    size: 18,
+                    color: accent,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    event.modeLabel.isNotEmpty ? event.modeLabel : event.categoryLabel,
+                    event.modeLabel.isNotEmpty
+                        ? event.modeLabel
+                        : event.categoryLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.caption.copyWith(color: accent, fontWeight: FontWeight.w700),
+                    style: AppText.caption.copyWith(
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 BookmarkButton(active: saved, onPressed: onToggleSave),
@@ -404,10 +481,19 @@ class CompactOpportunityCard extends StatelessWidget {
                     event.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.label.copyWith(fontSize: 14, height: 1.35, fontWeight: FontWeight.w700),
+                    style: AppText.label.copyWith(
+                      fontSize: 14,
+                      height: 1.35,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: 4),
-                  Text(byline, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.caption),
+                  Text(
+                    byline,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.caption,
+                  ),
                   const Spacer(),
                   if (event.deadlineLabel.isNotEmpty)
                     DeadlineBadge(event: event, dense: true)
@@ -419,8 +505,12 @@ class CompactOpportunityCard extends StatelessWidget {
                       background: AppColors.warningBg,
                     )
                   else
-                    Text(event.relativeTime,
-                        style: AppText.caption.copyWith(color: AppColors.textMuted)),
+                    Text(
+                      event.relativeTime,
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textMuted,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -453,7 +543,10 @@ class NewsCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  [event.sourceLabel, event.relativeTime].where((s) => s.isNotEmpty).join(' · '),
+                  [
+                    event.sourceLabel,
+                    event.relativeTime,
+                  ].where((s) => s.isNotEmpty).join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.caption.copyWith(color: AppColors.textMuted),
@@ -463,20 +556,37 @@ class NewsCard extends StatelessWidget {
                   event.title,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.label.copyWith(fontSize: 14.5, height: 1.35, fontWeight: FontWeight.w700),
+                  style: AppText.label.copyWith(
+                    fontSize: 14.5,
+                    height: 1.35,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 if (event.blurb.isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text(event.blurb, maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.caption),
+                  Text(
+                    event.blurb,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.caption,
+                  ),
                 ],
                 const SizedBox(height: 8),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('Read more',
-                        style: AppText.caption.copyWith(
-                            color: AppColors.purple, fontWeight: FontWeight.w700)),
-                    const Icon(Icons.arrow_forward_rounded, size: 14, color: AppColors.purple),
+                    Text(
+                      'Read more',
+                      style: AppText.caption.copyWith(
+                        color: AppColors.purple,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 14,
+                      color: AppColors.purple,
+                    ),
                   ],
                 ),
               ],
@@ -488,7 +598,10 @@ class NewsCard extends StatelessWidget {
             height: 72,
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [AppColors.tintForCategory('news'), AppColors.lightPurple],
+                colors: [
+                  AppColors.tintForCategory('news'),
+                  AppColors.lightPurple,
+                ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -530,10 +643,16 @@ class ResearchCard extends StatelessWidget {
                   event.sourceLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.caption.copyWith(color: AppColors.deepBlue, fontWeight: FontWeight.w700),
+                  style: AppText.caption.copyWith(
+                    color: AppColors.deepBlue,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-              Text(event.relativeTime, style: AppText.caption.copyWith(color: AppColors.textMuted)),
+              Text(
+                event.relativeTime,
+                style: AppText.caption.copyWith(color: AppColors.textMuted),
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -541,27 +660,41 @@ class ResearchCard extends StatelessWidget {
             event.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: AppText.label.copyWith(fontSize: 14.5, height: 1.35, fontWeight: FontWeight.w700),
+            style: AppText.label.copyWith(
+              fontSize: 14.5,
+              height: 1.35,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           if (event.organizer.isNotEmpty) ...[
             const SizedBox(height: 4),
             Row(
               children: [
-                const Icon(Icons.person_outline_rounded, size: 14, color: AppColors.textMuted),
+                const Icon(
+                  Icons.person_outline_rounded,
+                  size: 14,
+                  color: AppColors.textMuted,
+                ),
                 const SizedBox(width: 4),
                 Expanded(
-                  child: Text(event.organizer,
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.caption),
+                  child: Text(
+                    event.organizer,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.caption,
+                  ),
                 ),
               ],
             ),
           ],
           if (event.blurb.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(event.blurb,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: AppText.caption.copyWith(height: 1.45)),
+            Text(
+              event.blurb,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.caption.copyWith(height: 1.45),
+            ),
           ],
           if (event.domainLabels.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -582,7 +715,12 @@ class ResearchCard extends StatelessWidget {
 
 /// Date first: for deadlines and the calendar.
 class DeadlineRow extends StatelessWidget {
-  const DeadlineRow({super.key, required this.event, required this.onTap, this.reason});
+  const DeadlineRow({
+    super.key,
+    required this.event,
+    required this.onTap,
+    this.reason,
+  });
 
   final Event event;
   final VoidCallback onTap;
@@ -590,8 +728,11 @@ class DeadlineRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final date = event.deadlineTime ??
-        (event.startsAt == null ? null : DateTime.tryParse(event.startsAt!)?.toLocal());
+    final date =
+        event.deadlineTime ??
+        (event.startsAt == null
+            ? null
+            : DateTime.tryParse(event.startsAt!)?.toLocal());
     final byline = [
       event.categoryLabel,
       if (event.organizer.isNotEmpty) event.organizer else event.sourceLabel,
@@ -602,7 +743,8 @@ class DeadlineRow extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       child: Row(
         children: [
-          if (date != null) DateBlock(date: date, highlight: event.deadlineIsUrgent),
+          if (date != null)
+            DateBlock(date: date, highlight: event.deadlineIsUrgent),
           const SizedBox(width: AppSpace.sm),
           Expanded(
             child: Column(
@@ -612,10 +754,19 @@ class DeadlineRow extends StatelessWidget {
                   event.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.label.copyWith(fontSize: 14, height: 1.35, fontWeight: FontWeight.w700),
+                  style: AppText.label.copyWith(
+                    fontSize: 14,
+                    height: 1.35,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const SizedBox(height: 3),
-                Text(byline, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.caption),
+                Text(
+                  byline,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.caption,
+                ),
                 if (event.deadlineLabel.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   DeadlineBadge(event: event, dense: true),
@@ -666,7 +817,10 @@ class NotificationTile extends StatelessWidget {
                   headline,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.caption.copyWith(color: AppColors.purple, fontWeight: FontWeight.w700),
+                  style: AppText.caption.copyWith(
+                    color: AppColors.purple,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const SizedBox(height: 3),
                 Text(
@@ -676,7 +830,10 @@ class NotificationTile extends StatelessWidget {
                   style: AppText.label.copyWith(fontSize: 14, height: 1.35),
                 ),
                 const SizedBox(height: 4),
-                Text(event.relativeTime, style: AppText.caption.copyWith(color: AppColors.textMuted)),
+                Text(
+                  event.relativeTime,
+                  style: AppText.caption.copyWith(color: AppColors.textMuted),
+                ),
               ],
             ),
           ),

@@ -38,7 +38,9 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     try {
       await Notifications.instance.setEnabled(on, ref.read(apiProvider));
       if (on && !await Notifications.instance.requestPermission()) {
-        _toast('Notifications are blocked. Allow them in Android Settings > Apps > $appName.');
+        _toast(
+          'Notifications are blocked. Allow them in Android Settings > Apps > $appName.',
+        );
       }
     } catch (e) {
       _toast('Could not change notifications: $e');
@@ -49,7 +51,9 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     setState(() => _sendingTest = true);
     try {
       if (!await Notifications.instance.requestPermission()) {
-        _toast('Notifications are blocked. Allow them in Android Settings > Apps > $appName.');
+        _toast(
+          'Notifications are blocked. Allow them in Android Settings > Apps > $appName.',
+        );
         return;
       }
       final feed = await ref.read(apiProvider).feed(pageSize: 1);
@@ -58,7 +62,9 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
         return;
       }
       await Notifications.instance.showTest(feed.items.first);
-      _toast('Sent. Pull down the notification shade; tapping it opens the event.');
+      _toast(
+        'Sent. Pull down the notification shade; tapping it opens the event.',
+      );
     } on ApiException catch (e) {
       _toast(e.message);
     } finally {
@@ -106,8 +112,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
         initialCategories: user.categories,
         actionLabel: 'Save interests',
         title: 'Edit interests',
-        subtitle:
-            'Your feed re-ranks immediately after you save. Nothing is deleted.',
+        subtitle: 'Your feed re-ranks immediately after you save. Nothing is deleted.',
         domainLimit: user.domainLimit,
         canUpgrade: true,
       ),
@@ -115,10 +120,12 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     if (picked == null) return;
 
     try {
-      await ref.read(sessionProvider.notifier).updateInterests(
-        domains: picked.domains,
-        categories: picked.categories,
-      );
+      await ref
+          .read(sessionProvider.notifier)
+          .updateInterests(
+            domains: picked.domains,
+            categories: picked.categories,
+          );
       _toast('Interests updated. Pull down on Home to re-rank.');
     } on ApiException catch (e) {
       _toast(e.message);
@@ -132,11 +139,13 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
         backgroundColor: AppColors.surface,
         title: const Text('Sign out?'),
         content: const Text(
-            'Your saved items stay on the server. You can sign back in any time.'),
+          'Your saved items stay on the server. You can sign back in any time.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Sign out'),
@@ -154,16 +163,19 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
         backgroundColor: AppColors.surface,
         title: const Text('Sign out everywhere?'),
         content: const Text(
-            'Every phone signed in to your account, including this one, will be signed out. '
-            'Use this if you lost a phone or think someone else has your password.',
-            style: TextStyle(height: 1.5)),
+          'Every phone signed in to your account, including this one, will be signed out. '
+          'Use this if you lost a phone or think someone else has your password.',
+          style: TextStyle(height: 1.5),
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Sign out everywhere')),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Sign out everywhere'),
+          ),
         ],
       ),
     );
@@ -194,7 +206,9 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
               TextFormField(
                 controller: current,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: 'Current password'),
+                decoration: const InputDecoration(
+                  labelText: 'Current password',
+                ),
                 validator: (v) =>
                     (v ?? '').isEmpty ? 'Enter your current password' : null,
               ),
@@ -203,7 +217,9 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
                 controller: next,
                 obscureText: true,
                 decoration: const InputDecoration(
-                    labelText: 'New password', helperText: 'At least 8 characters'),
+                  labelText: 'New password',
+                  helperText: 'At least 8 characters',
+                ),
                 validator: (v) =>
                     (v ?? '').length < 8 ? 'Use at least 8 characters' : null,
               ),
@@ -212,11 +228,13 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           TextButton(
             onPressed: () {
-              if (formKey.currentState!.validate()) Navigator.pop(context, true);
+              if (formKey.currentState!.validate())
+                Navigator.pop(context, true);
             },
             child: const Text('Change'),
           ),
@@ -229,7 +247,9 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     next.dispose();
     if (confirmed != true) return;
     try {
-      await ref.read(sessionProvider.notifier).changePassword(currentText, nextText);
+      await ref
+          .read(sessionProvider.notifier)
+          .changePassword(currentText, nextText);
       _toast('Password changed. Your other devices were signed out.');
     } on ApiException catch (e) {
       _toast(e.message);
@@ -246,15 +266,15 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
         title: const Text('Delete your account?'),
         content: const Text(
           'This removes your account, your saved items, your read history and '
-          'your notification tokens from the server, and cancels any '
-          'subscription so you are not charged again.\n\n'
+          'your notification tokens from the server.\n\n'
           'It happens immediately and cannot be undone.',
           style: TextStyle(height: 1.5),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Keep my account')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep my account'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             style: TextButton.styleFrom(foregroundColor: AppColors.danger),
@@ -284,96 +304,126 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 36),
         children: [
-          Row(
-            children: [
-              Container(
-                width: 58,
-                height: 58,
-                decoration: BoxDecoration(
-                  color: AppColors.accent.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(17),
-                  border: Border.all(
-                      color: AppColors.accent.withValues(alpha: 0.4)),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  user.initials,
-                  style: const TextStyle(
+          Container(
+            padding: const EdgeInsets.all(AppSpace.md),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: AppRadii.feature,
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: AppColors.accent.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(17),
+                    border: Border.all(
+                      color: AppColors.accent.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    user.initials,
+                    style: const TextStyle(
                       color: AppColors.accent,
                       fontSize: 20,
-                      fontWeight: FontWeight.w700),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 15),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            user.displayName,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              user.displayName,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
                                 color: AppColors.textPrimary,
                                 fontSize: 18,
-                                fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        if (user.isPremium) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: AppColors.success.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(6),
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                            child: const Text('PREMIUM',
-                                style: TextStyle(
-                                    color: AppColors.success,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.6)),
                           ),
+                          if (user.isPremium) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.success.withValues(
+                                  alpha: 0.15,
+                                ),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: const Text(
+                                'PREMIUM',
+                                style: TextStyle(
+                                  color: AppColors.successText,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(user.email,
-                        style: const TextStyle(
-                            color: AppColors.textMuted, fontSize: 13)),
-                    if (user.studySummary.isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(user.studySummary,
-                          style: const TextStyle(
-                              color: AppColors.textSecondary, fontSize: 12.5)),
-                    ],
-                    if (user.institution.isNotEmpty ||
-                        user.graduationYear != null) ...[
+                      ),
                       const SizedBox(height: 3),
                       Text(
-                        [
-                          if (user.institution.isNotEmpty) user.institution,
-                          if (user.graduationYear != null)
-                            'Class of ${user.graduationYear}',
-                        ].join(' · '),
+                        user.email,
                         style: const TextStyle(
-                            color: AppColors.textSecondary, fontSize: 12.5),
+                          color: AppColors.textMuted,
+                          fontSize: 13,
+                        ),
                       ),
+                      if (user.studySummary.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          user.studySummary,
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                      if (user.institution.isNotEmpty ||
+                          user.graduationYear != null) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          [
+                            if (user.institution.isNotEmpty) user.institution,
+                            if (user.graduationYear != null)
+                              'Class of ${user.graduationYear}',
+                          ].join(' · '),
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 30),
+          const SizedBox(height: 24),
 
           const SectionLabel('Study domains'),
           if (user.domains.isEmpty)
-            const Text('None chosen yet.',
-                style: TextStyle(color: AppColors.textMuted, fontSize: 13))
+            const Text(
+              'None chosen yet.',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+            )
           else
             Wrap(
               spacing: 7,
@@ -386,8 +436,10 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
 
           const SectionLabel('Showing me'),
           if (user.categories.isEmpty)
-            const Text('Everything.',
-                style: TextStyle(color: AppColors.textMuted, fontSize: 13))
+            const Text(
+              'Everything.',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+            )
           else
             Wrap(
               spacing: 7,
@@ -403,31 +455,23 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
             Wrap(
               spacing: 7,
               runSpacing: 7,
-              children: [for (final skill in user.skills) _ReadOnlyChip(label: skill)],
+              children: [
+                for (final skill in user.skills) _ReadOnlyChip(label: skill),
+              ],
             ),
             const SizedBox(height: 22),
           ],
 
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _busy ? null : () => context.push('/profile/edit'),
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  label: const Text('Edit profile'),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _busy ? null : _editInterests,
-                  icon: const Icon(Icons.tune_rounded, size: 18),
-                  label: const Text('Edit interests'),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                ),
-              ),
-            ],
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => context.push('/profile/edit'),
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            label: const Text('Edit profile'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _editInterests,
+            icon: const Icon(Icons.tune_rounded, size: 18),
+            label: const Text('Edit interests'),
           ),
 
           const SizedBox(height: 34),
@@ -444,23 +488,35 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
               onChanged: _notifyOn == null ? null : _toggleNotifications,
               activeThumbColor: Colors.white,
               activeTrackColor: AppColors.accent,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 2,
+              ),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-              secondary: const Icon(Icons.notifications_active_outlined,
-                  size: 19, color: AppColors.textPrimary),
-              title: const Text('Notify me about new matches',
-                  style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w500)),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              secondary: const Icon(
+                Icons.notifications_active_outlined,
+                size: 19,
+                color: AppColors.textPrimary,
+              ),
+              title: const Text(
+                'Notify me about new matches',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
               subtitle: Text(
                 Notifications.instance.usesInstantPush
-                    ? 'Instantly, as soon as the server finds one'
-                    : 'Checked about every 15 minutes, even when the app is closed',
+                    ? 'When push delivery is available'
+                    : 'Checked periodically, typically every 15 minutes when Android permits',
                 style: const TextStyle(
-                    color: AppColors.textMuted, fontSize: 12, height: 1.4),
+                  color: AppColors.textMuted,
+                  fontSize: 12,
+                  height: 1.4,
+                ),
               ),
             ),
           ),
@@ -549,9 +605,10 @@ class _ReadOnlyChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: AppColors.border),
       ),
-      child: Text(pretty,
-          style: const TextStyle(
-              color: AppColors.textSecondary, fontSize: 12.5)),
+      child: Text(
+        pretty,
+        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+      ),
     );
   }
 }
@@ -592,12 +649,16 @@ class _Tile extends StatelessWidget {
               children: [
                 Icon(icon, size: 19, color: color),
                 const SizedBox(width: 13),
-                Text(label,
+                Expanded(
+                  child: Text(
+                    label,
                     style: TextStyle(
-                        color: color,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500)),
-                const Spacer(),
+                      color: color,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
                 if (trailing != null)
                   Flexible(
                     child: Text(
@@ -605,12 +666,17 @@ class _Tile extends StatelessWidget {
                       textAlign: TextAlign.right,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          color: AppColors.textMuted, fontSize: 12),
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                 const SizedBox(width: 6),
-                const Icon(Icons.chevron_right_rounded,
-                    size: 18, color: AppColors.textMuted),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: AppColors.textMuted,
+                ),
               ],
             ),
           ),

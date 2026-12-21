@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -68,8 +69,38 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     }
   }
 
-  Future<void> _open(Event event) async {
+  Uri? _sourceUri(Event event) {
     final uri = Uri.tryParse(event.url);
+    return uri != null &&
+            uri.scheme == 'https' &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty
+        ? uri
+        : null;
+  }
+
+  Future<void> _share(Event event) async {
+    final uri = _sourceUri(event);
+    if (uri == null) return;
+    final text = '${event.title}\n$uri';
+    try {
+      await const MethodChannel('studentsphere/share')
+          .invokeMethod<void>('share', text);
+    } on PlatformException {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Link copied')));
+    } on MissingPluginException {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Link copied')));
+    }
+  }
+
+  Future<void> _open(Event event) async {
+    final uri = _sourceUri(event);
     if (uri == null) return;
     final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!launched && mounted) {
@@ -85,8 +116,18 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     if (parsed == null) return raw;
     final local = parsed.toLocal();
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     final hh = local.hour.toString().padLeft(2, '0');
     final mm = local.minute.toString().padLeft(2, '0');
@@ -121,36 +162,54 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                   color: event.bookmarked ? AppColors.accent : null,
                 ),
               ),
+            if (event != null)
+              IconButton(
+                onPressed: _sourceUri(event) == null
+                    ? null
+                    : () => _share(event),
+                tooltip: 'Share original link',
+                icon: const Icon(Icons.share_outlined),
+              ),
             const SizedBox(width: 4),
           ],
         ),
         body: event != null
             ? _body(event)
             : _error != null
-                ? StateMessage(
-                    icon: Icons.error_outline_rounded,
-                    title: 'Could not open this',
-                    message: _error!,
-                    actionLabel: 'Try again',
-                    onAction: () {
-                      setState(() => _error = null);
-                      _load();
-                    },
-                  )
-                : const LoadingView(),
+            ? StateMessage(
+                icon: Icons.error_outline_rounded,
+                title: 'Could not open this',
+                message: _error!,
+                actionLabel: 'Try again',
+                onAction: () {
+                  setState(() => _error = null);
+                  _load();
+                },
+              )
+            : const LoadingView(),
         bottomNavigationBar: event == null
             ? null
             : Container(
                 padding: EdgeInsets.fromLTRB(
-                    20, 14, 20, 14 + MediaQuery.of(context).padding.bottom),
+                  20,
+                  14,
+                  20,
+                  14 + MediaQuery.of(context).padding.bottom,
+                ),
                 decoration: const BoxDecoration(
                   color: AppColors.surface,
                   border: Border(top: BorderSide(color: AppColors.border)),
                 ),
                 child: FilledButton.icon(
-                  onPressed: () => _open(event),
+                  onPressed: _sourceUri(event) == null
+                      ? null
+                      : () => _open(event),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                  label: const Text('Open original page'),
+                  label: Text(
+                    _sourceUri(event) == null
+                        ? 'Secure link unavailable'
+                        : 'Open original page',
+                  ),
                 ),
               ),
       ),
@@ -161,17 +220,47 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     final accent = AppColors.forCategory(event.category);
     final facts = <({IconData icon, String label, String value, Color? color})>[
       if (event.organizer.isNotEmpty)
-        (icon: Icons.apartment_rounded, label: 'Organiser', value: event.organizer, color: null),
+        (
+          icon: Icons.apartment_rounded,
+          label: 'Organiser',
+          value: event.organizer,
+          color: null,
+        ),
       if (event.eligibility.isNotEmpty)
-        (icon: Icons.school_outlined, label: 'Who can join', value: event.eligibility, color: null),
+        (
+          icon: Icons.school_outlined,
+          label: 'Who can join',
+          value: event.eligibility,
+          color: null,
+        ),
       if (event.prize.isNotEmpty)
-        (icon: Icons.emoji_events_outlined, label: 'Prize', value: event.prize, color: null),
+        (
+          icon: Icons.emoji_events_outlined,
+          label: 'Prize',
+          value: event.prize,
+          color: null,
+        ),
       if (event.location.isNotEmpty)
-        (icon: Icons.place_outlined, label: 'Location', value: event.location, color: null),
+        (
+          icon: Icons.place_outlined,
+          label: 'Location',
+          value: event.location,
+          color: null,
+        ),
       if (event.modeLabel.isNotEmpty)
-        (icon: Icons.sensors_rounded, label: 'Mode', value: event.modeLabel, color: null),
+        (
+          icon: Icons.sensors_rounded,
+          label: 'Mode',
+          value: event.modeLabel,
+          color: null,
+        ),
       if (_formatDate(event.startsAt).isNotEmpty)
-        (icon: Icons.play_circle_outline_rounded, label: 'Starts', value: _formatDate(event.startsAt), color: null),
+        (
+          icon: Icons.play_circle_outline_rounded,
+          label: 'Starts',
+          value: _formatDate(event.startsAt),
+          color: null,
+        ),
       if (_formatDate(event.deadline).isNotEmpty)
         (
           icon: Icons.timer_outlined,
@@ -179,78 +268,106 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
           value: '${_formatDate(event.deadline)}  ·  ${event.deadlineLabel}',
           color: event.deadlineIsUrgent ? AppColors.warning : null,
         ),
-      (icon: Icons.rss_feed_rounded, label: 'Source', value: event.sourceLabel, color: null),
+      (
+        icon: Icons.rss_feed_rounded,
+        label: 'Source',
+        value: event.sourceLabel,
+        color: null,
+      ),
     ];
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
       children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+        Container(
+          padding: const EdgeInsets.all(AppSpace.lg),
+          decoration: BoxDecoration(
+            color: AppColors.tintForCategory(event.category),
+            borderRadius: AppRadii.feature,
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Icon(iconForCategory(event.category), size: 14, color: accent),
-                  const SizedBox(width: 6),
+                  Icon(
+                    iconForCategory(event.category),
+                    size: 24,
+                    color: accent,
+                  ),
                   Text(
                     event.categoryLabel,
-                    style: TextStyle(
-                        color: accent, fontSize: 12, fontWeight: FontWeight.w600),
+                    style: AppText.label.copyWith(color: accent),
                   ),
+                  if (event.relativeTime.isNotEmpty)
+                    Text(event.relativeTime, style: AppText.caption),
                 ],
               ),
-            ),
-            const SizedBox(width: 10),
-            Text(event.relativeTime,
-                style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text(
-          event.title,
-          style: const TextStyle(
-            color: AppColors.textPrimary,
-            fontSize: 23,
-            fontWeight: FontWeight.w800,
-            height: 1.28,
-            letterSpacing: -0.4,
+              const SizedBox(height: 16),
+              Semantics(
+                header: true,
+                child: Text(event.title, style: AppText.headline),
+              ),
+              if (event.organizer.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(event.organizer, style: AppText.bodySecondary),
+              ],
+              if (event.deadlineLabel.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  event.deadlineLabel,
+                  style: AppText.label.copyWith(color: AppColors.warningText),
+                ),
+              ],
+            ],
           ),
         ),
-        if (event.summary.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Text(
-            event.summary,
-            style: const TextStyle(
-                color: AppColors.textSecondary, fontSize: 15, height: 1.6),
+        const SizedBox(height: 20),
+        _VerificationNotice(event: event),
+        if (event.summary.isNotEmpty || event.shortSummary.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          Semantics(
+            header: true,
+            child: Text(
+              event.category == 'research' ? 'Abstract / summary' : 'Overview',
+              style: AppText.title,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SelectableText(
+            event.summary.isNotEmpty ? event.summary : event.shortSummary,
+            style: AppText.body,
           ),
         ],
-        const SizedBox(height: 18),
-        _VerificationNotice(event: event),
         if (event.domainLabels.isNotEmpty) ...[
           const SizedBox(height: 22),
-          const SectionLabel('Matched to'),
+          const SectionLabel('Topics'),
           Wrap(
             spacing: 7,
             runSpacing: 7,
             children: [
               for (final label in event.domainLabels)
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.surfaceAlt,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(color: AppColors.border),
                   ),
-                  child: Text(label,
-                      style: const TextStyle(
-                          color: AppColors.textSecondary, fontSize: 12.5)),
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -268,27 +385,37 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
               for (var i = 0; i < facts.length; i++) ...[
                 if (i > 0) const Divider(height: 1),
                 Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 13,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(facts[i].icon,
-                          size: 16, color: facts[i].color ?? AppColors.textMuted),
+                      Icon(
+                        facts[i].icon,
+                        size: 16,
+                        color: facts[i].color ?? AppColors.textMuted,
+                      ),
                       const SizedBox(width: 11),
                       SizedBox(
                         width: 82,
-                        child: Text(facts[i].label,
-                            style: const TextStyle(
-                                color: AppColors.textMuted, fontSize: 13)),
+                        child: Text(
+                          facts[i].label,
+                          style: const TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 13,
+                          ),
+                        ),
                       ),
                       Expanded(
                         child: Text(
                           facts[i].value,
                           style: TextStyle(
-                              color: facts[i].color ?? AppColors.textPrimary,
-                              fontSize: 13.5,
-                              height: 1.4),
+                            color: facts[i].color ?? AppColors.textPrimary,
+                            fontSize: 13.5,
+                            height: 1.4,
+                          ),
                         ),
                       ),
                     ],
@@ -303,7 +430,11 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
           '$appName collects announcements automatically from public '
           'sources. Always confirm dates, eligibility and fees on the '
           "organiser's own page before you apply.",
-          style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.5),
+          style: TextStyle(
+            color: AppColors.textMuted,
+            fontSize: 12,
+            height: 1.5,
+          ),
         ),
       ],
     );
@@ -320,7 +451,7 @@ class _VerificationNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ok = event.verified;
-    final color = ok ? AppColors.success : AppColors.warning;
+    final color = ok ? AppColors.successText : AppColors.warningText;
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
@@ -331,8 +462,11 @@ class _VerificationNotice extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(ok ? Icons.verified_outlined : Icons.warning_amber_rounded,
-              size: 19, color: color),
+          Icon(
+            ok ? Icons.verified_outlined : Icons.warning_amber_rounded,
+            size: 19,
+            color: color,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -341,14 +475,20 @@ class _VerificationNotice extends StatelessWidget {
                 Text(
                   ok ? 'Link checked' : 'Link not checked',
                   style: TextStyle(
-                      color: color, fontSize: 13.5, fontWeight: FontWeight.w700),
+                    color: color,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 if (event.verificationNote.isNotEmpty) ...[
                   const SizedBox(height: 3),
                   Text(
                     event.verificationNote,
                     style: const TextStyle(
-                        color: AppColors.textSecondary, fontSize: 12.5, height: 1.4),
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
                   ),
                 ],
                 if (!ok) ...[
@@ -356,7 +496,10 @@ class _VerificationNotice extends StatelessWidget {
                   const Text(
                     'Be careful with links that leave the original website.',
                     style: TextStyle(
-                        color: AppColors.textSecondary, fontSize: 12.5, height: 1.4),
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
                   ),
                 ],
               ],

@@ -54,6 +54,8 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
   bool _loadingMore = false;
   bool _hasMore = false;
   String? _error;
+  int _generation = 0;
+  bool _pageFailed = false;
 
   @override
   void initState() {
@@ -79,7 +81,12 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
     if (!_scroll.hasClients) return;
     final nearBottom =
         _scroll.position.pixels >= _scroll.position.maxScrollExtent - 400;
-    if (nearBottom && _hasMore && !_loadingMore && !_loading) {
+    if (nearBottom &&
+        _hasMore &&
+        !_loadingMore &&
+        !_loading &&
+        !_pageFailed &&
+        _error == null) {
       _loadMore();
     }
   }
@@ -93,13 +100,16 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
   }
 
   Future<void> _load() async {
+    final generation = ++_generation;
     setState(() {
+      _loadingMore = false;
+      _pageFailed = false;
       _loading = true;
       _error = null;
     });
     try {
       final page = await widget.loader(1);
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _items
           ..clear()
@@ -110,7 +120,7 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
       });
       widget.onCountChanged?.call(page.total);
     } on ApiException catch (e) {
-      if (!mounted || _handledAuthError(e)) return;
+      if (!mounted || generation != _generation || _handledAuthError(e)) return;
       setState(() {
         _error = e.message;
         _loading = false;
@@ -119,22 +129,27 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
   }
 
   Future<void> _loadMore() async {
-    setState(() => _loadingMore = true);
+    final generation = _generation;
+    setState(() {
+      _loadingMore = true;
+      _pageFailed = false;
+    });
     try {
       final page = await widget.loader(_page + 1);
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
-        _items.addAll(page.items);
+        final existing = _items.map((e) => e.id).toSet();
+        _items.addAll(page.items.where((e) => existing.add(e.id)));
         _page += 1;
         _hasMore = page.hasMore;
         _loadingMore = false;
       });
-    } on ApiException {
-      if (!mounted) return;
-      // A failed page-2 should not wipe page 1. Stop paging quietly.
+    } on ApiException catch (e) {
+      if (!mounted || generation != _generation || _handledAuthError(e)) return;
+      // Keep page 1 visible and allow retry.
       setState(() {
         _loadingMore = false;
-        _hasMore = false;
+        _pageFailed = true;
       });
     }
   }
@@ -161,10 +176,14 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
   }
 
   Future<void> _openDetail(Event event) async {
-    final updated =
-        await context.push<Event>('/event/${event.id}', extra: event);
+    final updated = await context.push<Event>(
+      '/event/${event.id}',
+      extra: event,
+    );
     if (!mounted || updated == null) return;
-    ref.read(savedOverridesProvider.notifier).record(updated.id, updated.bookmarked);
+    ref
+        .read(savedOverridesProvider.notifier)
+        .record(updated.id, updated.bookmarked);
     // The detail screen may have saved or unsaved it. Mirror that on the card.
     final index = _items.indexWhere((e) => e.id == updated.id);
     if (index < 0) return;
@@ -187,7 +206,7 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
       );
     }
 
-    if (_error != null) {
+    if (_error != null && _items.isEmpty) {
       return StateMessage(
         icon: Icons.cloud_off_rounded,
         title: 'Could not load',
@@ -227,9 +246,41 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(top: 8, bottom: 24),
-        itemCount: _items.length + (_hasMore ? 1 : 0),
+        itemCount:
+            _items.length +
+            (_hasMore && _error == null ? 1 : 0) +
+            (_error != null ? 1 : 0),
         itemBuilder: (context, index) {
-          if (index >= _items.length) {
+          if (_error != null && index == 0) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpace.screen,
+                0,
+                AppSpace.screen,
+                AppSpace.sm,
+              ),
+              child: Semantics(
+                liveRegion: true,
+                child: MaterialBanner(
+                  content: const Text(
+                    'Could not refresh. Showing previously loaded items.',
+                  ),
+                  actions: [
+                    TextButton(onPressed: _load, child: const Text('Retry')),
+                  ],
+                ),
+              ),
+            );
+          }
+          final itemIndex = index - (_error != null ? 1 : 0);
+          if (itemIndex >= _items.length) {
+            if (_pageFailed)
+              return Center(
+                child: TextButton(
+                  onPressed: _loadMore,
+                  child: const Text('Retry loading more'),
+                ),
+              );
             return const Padding(
               padding: EdgeInsets.symmetric(vertical: 26),
               child: Center(
@@ -241,7 +292,37 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
               ),
             );
           }
-          final event = _items[index];
+          final event = _items[itemIndex];
+          if (event.category == 'news' || event.category == 'research') {
+            final saved = overrides[event.id] ?? event.bookmarked;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpace.screen,
+                4,
+                AppSpace.screen,
+                8,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (event.category == 'news')
+                    NewsCard(event: event, onTap: () => _openDetail(event))
+                  else
+                    ResearchCard(event: event, onTap: () => _openDetail(event)),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => _toggleBookmark(event),
+                      icon: Icon(
+                        saved ? Icons.bookmark : Icons.bookmark_border,
+                      ),
+                      label: Text(saved ? 'Saved' : 'Save'),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
           return EventCard(
             event: event,
             saved: overrides[event.id] ?? event.bookmarked,

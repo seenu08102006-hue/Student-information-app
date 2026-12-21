@@ -25,7 +25,7 @@ is `lib/ui/` (tokens, theme and components); change both together.
 | `surface` | `#FFFFFF` | Cards, sheets, the navigation bar |
 | `textPrimary` | `#172033` | Titles and body text |
 | `textSecondary` | `#667085` | Supporting text |
-| `textMuted` | `#98A2B3` | Hints, timestamps |
+| `textMuted` | `#667085` | Hints, timestamps |
 | `border` | `#E6E8F0` | Card and input outlines |
 | `success` / `warning` / `danger` | `#12B76A` / `#F79009` / `#F04438` | Status only |
 
@@ -136,3 +136,9 @@ the three onboarding slides once; signed-out students then reach sign-in.
 4. Information: news, research and opportunity detail screens.
 5. Personalisation: saved, notifications, profile, preference editing.
 6. Quality: sizes, overflow, accessibility, performance.
+
+### Discovery and information refinement (unreleased)
+- Explore: a compact search row with a filter sheet for domain, mode and publication date; category chips open the dedicated category feed without duplicating navigation state.
+- Detail: category-tinted hero, source provenance notice, full available summary, facts, share and save; safe HTTPS links only.
+- Saved: category rail and paginated results. News and research use their specialized cards.
+- Quality: 48 dp bookmark targets, stronger muted text contrast, accessible status and retry with previously loaded content. These changes require the release checks in `docs/discovery-release.md`.

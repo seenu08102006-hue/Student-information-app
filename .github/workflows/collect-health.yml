@@ -1,0 +1,49 @@
+name: Collect health
+
+# Independent best-effort watchdog. GitHub's scheduler can itself be delayed;
+# this complements, rather than replaces, the Supabase owner checks.
+on:
+  schedule:
+    - cron: '13 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COLLECT_TOKEN_EXPIRY: ${{ vars.COLLECT_TOKEN_EXPIRY }}
+    steps:
+      - name: Check recent successful collection and token rotation window
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/collect.yml/runs?status=success&per_page=5" > "$RUNNER_TEMP/collection-runs.json"
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          from pathlib import Path
+
+          now = dt.datetime.now(dt.timezone.utc)
+          runs = json.loads((Path(os.environ["RUNNER_TEMP"]) / "collection-runs.json").read_text())["workflow_runs"]
+          if not runs:
+              raise SystemExit("No successful collection run found.")
+          latest = max(dt.datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00")) for r in runs)
+          age = (now - latest).total_seconds() / 3600
+          print(f"Latest successful collection: {age:.1f} hours ago")
+          if age > 2.5:
+              raise SystemExit("Collection is stale. Check Supabase cron, Vault and GitHub Actions.")
+          expiry = os.environ.get("COLLECT_TOKEN_EXPIRY", "").strip()
+          if not expiry:
+              print("::warning::Set COLLECT_TOKEN_EXPIRY to the token's expiry date (YYYY-MM-DD); do not enter the token itself.")
+          else:
+              days = (dt.date.fromisoformat(expiry) - now.date()).days
+              if days <= 7:
+                  raise SystemExit(f"Collection token expires in {days} days; rotate it securely.")
+              if days <= 30:
+                  print(f"::warning::Collection token expires in {days} days.")
+          PY

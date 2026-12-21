@@ -45,11 +45,16 @@ class CategoryChip extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppRadii.pill),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              // The horizontal tab rail gives each chip a 48 dp target.
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (showCheck && selected) ...[
-                    const Icon(Icons.check_rounded, size: 16, color: AppColors.purple),
+                    const Icon(
+                      Icons.check_rounded,
+                      size: 16,
+                      color: AppColors.purple,
+                    ),
                     const SizedBox(width: 5),
                   ] else if (icon != null) ...[
                     Icon(icon, size: 16, color: fg),
@@ -80,8 +85,12 @@ class SelectChip extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) =>
-      CategoryChip(label: label, selected: selected, onTap: onTap, showCheck: true);
+  Widget build(BuildContext context) => CategoryChip(
+    label: label,
+    selected: selected,
+    onTap: onTap,
+    showCheck: true,
+  );
 }
 
 /// A horizontal, scrollable row of single-choice chips.
@@ -104,10 +113,13 @@ class FilterTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 46,
+      height: 56,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpace.screen, vertical: 4),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpace.screen,
+          vertical: 4,
+        ),
         itemCount: options.length,
         separatorBuilder: (_, _) => const SizedBox(width: AppSpace.xs),
         itemBuilder: (context, index) {
@@ -161,7 +173,11 @@ class CategoryShortcut extends StatelessWidget {
                     color: AppColors.tintForCategory(categoryKey),
                     borderRadius: BorderRadius.circular(18),
                   ),
-                  child: Icon(iconForCategory(categoryKey), color: color, size: 26),
+                  child: Icon(
+                    iconForCategory(categoryKey),
+                    color: color,
+                    size: 26,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
