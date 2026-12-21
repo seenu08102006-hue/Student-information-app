@@ -145,3 +145,36 @@ One-time setup:
 
 When the token expires, make a new one and update the Vault secret; nothing
 else changes.
+
+### Owner-only hourly health and token rotation
+
+Record the token expiry date from GitHub settings in a private calendar and
+set reminders 30 and 7 days before expiration. Prefer short, renewable tokens
+limited to Actions read/write for this repository; do not paste tokens here.
+After replacement, dispatch once and verify that the resulting job succeeds.
+
+In the Supabase SQL editor (owner only), check scheduler and delivery separately:
+
+```sql
+select d.start_time, d.status, d.return_message
+from cron.job_run_details d
+join cron.job j on j.jobid = d.jobid
+where j.jobname = 'studentsphere-hourly-collect'
+order by d.start_time desc limit 5;
+
+select status_code, created from net._http_response
+order by created desc limit 10;
+```
+
+The net response list can include unrelated requests. Correlate the request
+ID from a manual dispatch; HTTP 204 means accepted, not that collection
+finished. Verify the latest **Collect** run on GitHub Actions. If no successful
+collection for more than two hours, investigate scheduler, token, network and
+workflow logs. Automated independent alerting is still an operational task.
+
+The `Collect health` GitHub workflow provides a separate best-effort check
+every two hours (also runnable manually). Set **repository variable**
+`COLLECT_TOKEN_EXPIRY` to the actual expiry date in YYYY-MM-DD format, not to
+the token itself. Enable GitHub Actions failure notifications for the owner.
+GitHub scheduling is not guaranteed, so retain the private calendar reminder
+and periodically inspect Supabase cron and successful collection runs.

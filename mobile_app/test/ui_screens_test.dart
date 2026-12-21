@@ -15,6 +15,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studentpulse/core/models.dart';
+import 'package:studentpulse/core/api.dart';
+import 'package:studentpulse/screens/explore_tab.dart';
+import 'package:studentpulse/screens/saved_tab.dart';
+import 'package:studentpulse/screens/event_detail.dart';
 import 'package:studentpulse/core/providers.dart';
 import 'package:studentpulse/core/repository.dart';
 import 'package:studentpulse/screens/auth/forgot_password_screen.dart';
@@ -44,79 +48,153 @@ Event _sample(
   String mode = '',
   String prize = '',
   bool saved = false,
-}) =>
-    Event.fromJson({
-      'id': id,
-      'title': title,
-      'summary': 'Sample description used only by the UI tests to check that '
-          'long text wraps and truncates cleanly on every screen size.',
-      'url': 'https://example.com/$id',
-      'source': 'sample',
-      'source_label': 'Sample source',
-      'category': category,
-      'category_label': {
-        'hackathon': 'Hackathons',
-        'contest': 'Coding contests',
-        'research': 'Research papers',
-        'news': 'Tech news',
-      }[category],
-      'domains': domains,
-      'domain_labels': labels,
-      'organizer': organizer,
-      'mode': mode,
-      'prize': prize,
-      'verified': true,
-      'first_seen_at': DateTime.now().subtract(age).toUtc().toIso8601String(),
-      'deadline': closesIn == null ? null : DateTime.now().add(closesIn).toUtc().toIso8601String(),
-      'bookmarked': saved,
-    });
+}) => Event.fromJson({
+  'id': id,
+  'title': title,
+  'summary':
+      'Sample description used only by the UI tests to check that '
+      'long text wraps and truncates cleanly on every screen size.',
+  'url': 'https://example.com/$id',
+  'source': 'sample',
+  'source_label': 'Sample source',
+  'category': category,
+  'category_label': {
+    'hackathon': 'Hackathons',
+    'contest': 'Coding contests',
+    'research': 'Research papers',
+    'news': 'Tech news',
+  }[category],
+  'domains': domains,
+  'domain_labels': labels,
+  'organizer': organizer,
+  'mode': mode,
+  'prize': prize,
+  'verified': true,
+  'first_seen_at': DateTime.now().subtract(age).toUtc().toIso8601String(),
+  'deadline': closesIn == null
+      ? null
+      : DateTime.now().add(closesIn).toUtc().toIso8601String(),
+  'bookmarked': saved,
+});
 
-FeedPage _page(List<Event> items) =>
-    FeedPage(items: items, page: 1, pageSize: 20, total: items.length + 40, hasMore: false);
+FeedPage _page(List<Event> items) => FeedPage(
+  items: items,
+  page: 1,
+  pageSize: 20,
+  total: items.length + 40,
+  hasMore: false,
+);
 
 class _SampleRepository implements OpportunityRepository {
   @override
-  Future<FeedPage> recommended({String? category, int page = 1, int pageSize = 20}) async =>
-      _page(switch (category) {
-        null => [
-            _sample(1, 'hackathon', 'Sample AI Hackathon for Students',
-                closesIn: const Duration(days: 3), mode: 'online'),
-            _sample(2, 'contest', 'Sample Weekly Coding Contest', closesIn: const Duration(hours: 30)),
-            _sample(3, 'research', 'Sample paper on efficient language models'),
-          ],
-        'hackathon' => [
-            _sample(4, 'hackathon', 'Sample Climate Tech Hackathon',
-                mode: 'online', closesIn: const Duration(days: 12)),
-            _sample(5, 'hackathon', 'Sample Campus Build Weekend with a long name',
-                prize: r'$1,000', domains: const ['web'], labels: const ['Web Development']),
-          ],
-        'news' => [
-            _sample(6, 'news', 'Sample headline about a new open-source developer tool',
-                domains: const ['cse'], labels: const ['Computer Science']),
-            _sample(7, 'news', 'Sample headline about robotics research', age: const Duration(days: 2)),
-          ],
-        'research' => [
-            _sample(8, 'research', 'Sample paper: a study of graph neural networks for chemistry',
-                organizer: 'A. Author, B. Author, C. Author'),
-          ],
-        _ => const [],
-      });
+  Future<FeedPage> recommended({
+    String? category,
+    int page = 1,
+    int pageSize = 20,
+  }) async => _page(switch (category) {
+    null => [
+      _sample(
+        1,
+        'hackathon',
+        'Sample AI Hackathon for Students',
+        closesIn: const Duration(days: 3),
+        mode: 'online',
+      ),
+      _sample(
+        2,
+        'contest',
+        'Sample Weekly Coding Contest',
+        closesIn: const Duration(hours: 30),
+      ),
+      _sample(3, 'research', 'Sample paper on efficient language models'),
+    ],
+    'hackathon' => [
+      _sample(
+        4,
+        'hackathon',
+        'Sample Climate Tech Hackathon',
+        mode: 'online',
+        closesIn: const Duration(days: 12),
+      ),
+      _sample(
+        5,
+        'hackathon',
+        'Sample Campus Build Weekend with a long name',
+        prize: r'$1,000',
+        domains: const ['web'],
+        labels: const ['Web Development'],
+      ),
+    ],
+    'news' => [
+      _sample(
+        6,
+        'news',
+        'Sample headline about a new open-source developer tool',
+        domains: const ['cse'],
+        labels: const ['Computer Science'],
+      ),
+      _sample(
+        7,
+        'news',
+        'Sample headline about robotics research',
+        age: const Duration(days: 2),
+      ),
+    ],
+    'research' => [
+      _sample(
+        8,
+        'research',
+        'Sample paper: a study of graph neural networks for chemistry',
+        organizer: 'A. Author, B. Author, C. Author',
+      ),
+    ],
+    _ => const [],
+  });
 
   @override
   Future<FeedPage> upcoming({int days = 30, int pageSize = 50}) async => _page([
-        _sample(9, 'hackathon', 'Sample deadline this week', closesIn: const Duration(days: 2)),
-        _sample(10, 'contest', 'Sample contest registration closes',
-            closesIn: const Duration(days: 6), domains: const ['cse'], labels: const ['Computer Science']),
-      ]);
+    _sample(
+      9,
+      'hackathon',
+      'Sample deadline this week',
+      closesIn: const Duration(days: 2),
+    ),
+    _sample(
+      10,
+      'contest',
+      'Sample contest registration closes',
+      closesIn: const Duration(days: 6),
+      domains: const ['cse'],
+      labels: const ['Computer Science'],
+    ),
+  ]);
 
   @override
-  Future<FeedPage> saved({int page = 1, int pageSize = 20}) async => _page([
-        _sample(11, 'hackathon', 'Sample saved hackathon', closesIn: const Duration(days: 1), saved: true),
-      ]);
+  Future<FeedPage> saved({
+    String? category,
+    int page = 1,
+    int pageSize = 20,
+  }) async => _page([
+    _sample(
+      11,
+      'hackathon',
+      'Sample saved hackathon',
+      closesIn: const Duration(days: 1),
+      saved: true,
+    ),
+  ]);
 
   @override
-  Future<FeedPage> search({String? query, String? category, String? domain, int page = 1, int pageSize = 20}) =>
-      recommended(category: category, page: page, pageSize: pageSize);
+  Future<FeedPage> search({
+    String? query,
+    String? category,
+    String? domain,
+    String? mode,
+    DateTime? from,
+    DateTime? to,
+    int page = 1,
+    int pageSize = 20,
+  }) => recommended(category: category, page: page, pageSize: pageSize);
 
   @override
   Future<void> setSaved(int eventId, bool saved) async {}
@@ -125,17 +203,17 @@ class _SampleRepository implements OpportunityRepository {
 class _SignedIn extends SessionNotifier {
   @override
   SessionState build() => SessionState(
-        ready: true,
-        token: 't',
-        introSeen: true,
-        user: User.fromJson({
-          'id': 'u1',
-          'email': 'student@example.com',
-          'name': 'Asha Sample',
-          'domains': ['ai', 'data_science'],
-          'categories': <String>[],
-        }),
-      );
+    ready: true,
+    token: 't',
+    introSeen: true,
+    user: User.fromJson({
+      'id': 'u1',
+      'email': 'student@example.com',
+      'name': 'Asha Sample',
+      'domains': ['ai', 'data_science'],
+      'categories': <String>[],
+    }),
+  );
 }
 
 /// The collector's real domain list (backend/app/processing/taxonomy.py).
@@ -143,33 +221,62 @@ final _taxonomy = Taxonomy(
   freeDomainLimit: 3,
   domains: [
     for (final (key, label) in const [
-      ('ai', 'Artificial Intelligence'), ('data_science', 'Data Science'),
-      ('cse', 'Computer Science'), ('web', 'Web Development'), ('mobile', 'Mobile Development'),
-      ('cybersecurity', 'Cybersecurity'), ('cloud', 'Cloud & DevOps'), ('blockchain', 'Blockchain'),
-      ('ece', 'Electronics & Communication'), ('eee', 'Electrical Engineering'),
-      ('mechanical', 'Mechanical Engineering'), ('civil', 'Civil Engineering'),
-      ('robotics', 'Robotics & IoT'), ('aerospace', 'Aerospace & Space'),
-      ('biotech', 'Biotechnology'), ('medical', 'Medical & Healthcare'),
-      ('commerce', 'Commerce & Finance'), ('management', 'Business & Management'),
-      ('design', 'Design & UI/UX'), ('law', 'Law'), ('general', 'General / Open to all'),
+      ('ai', 'Artificial Intelligence'),
+      ('data_science', 'Data Science'),
+      ('cse', 'Computer Science'),
+      ('web', 'Web Development'),
+      ('mobile', 'Mobile Development'),
+      ('cybersecurity', 'Cybersecurity'),
+      ('cloud', 'Cloud & DevOps'),
+      ('blockchain', 'Blockchain'),
+      ('ece', 'Electronics & Communication'),
+      ('eee', 'Electrical Engineering'),
+      ('mechanical', 'Mechanical Engineering'),
+      ('civil', 'Civil Engineering'),
+      ('robotics', 'Robotics & IoT'),
+      ('aerospace', 'Aerospace & Space'),
+      ('biotech', 'Biotechnology'),
+      ('medical', 'Medical & Healthcare'),
+      ('commerce', 'Commerce & Finance'),
+      ('management', 'Business & Management'),
+      ('design', 'Design & UI/UX'),
+      ('law', 'Law'),
+      ('general', 'General / Open to all'),
     ])
       TaxonomyEntry(key, label),
   ],
   categories: [
     for (final (key, label) in const [
-      ('hackathon', 'Hackathons'), ('quiz', 'Quizzes'), ('contest', 'Coding contests'),
-      ('internship', 'Internships'), ('scholarship', 'Scholarships'), ('research', 'Research papers'),
-      ('workshop', 'Workshops'), ('conference', 'Conferences'), ('news', 'Tech news'),
+      ('hackathon', 'Hackathons'),
+      ('quiz', 'Quizzes'),
+      ('contest', 'Coding contests'),
+      ('internship', 'Internships'),
+      ('scholarship', 'Scholarships'),
+      ('research', 'Research papers'),
+      ('workshop', 'Workshops'),
+      ('conference', 'Conferences'),
+      ('news', 'Tech news'),
     ])
       TaxonomyEntry(key, label),
   ],
 );
 
+class _DiscoveryApi extends ApiClient {
+  @override
+  Future<Taxonomy> taxonomy() async => _taxonomy;
+
+  @override
+  Future<void> markSeen(int id) async {}
+}
+
 Future<void> _loadFonts() async {
-  final manifest = json.decode(await rootBundle.loadString('FontManifest.json')) as List<dynamic>;
+  final manifest = json.decode(
+    await rootBundle.loadString('FontManifest.json'),
+  ) as List<dynamic>;
   for (final family in manifest.cast<Map<String, dynamic>>()) {
     final loader = FontLoader(family['family'] as String);
-    for (final font in (family['fonts'] as List<dynamic>).cast<Map<String, dynamic>>()) {
+    for (final font
+        in (family['fonts'] as List<dynamic>).cast<Map<String, dynamic>>()) {
       loader.addFont(rootBundle.load(font['asset'] as String));
     }
     await loader.load();
@@ -191,28 +298,34 @@ Future<void> _show(
 }) async {
   tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3;
-  await tester.pumpWidget(ProviderScope(
-    // A fresh scope per render: overrides may differ between calls.
-    key: UniqueKey(),
-    overrides: [
-      opportunityRepositoryProvider.overrideWithValue(_SampleRepository()),
-      ...overrides.cast(),
-    ],
-    child: RepaintBoundary(
-      key: _shot,
-      child: MaterialApp(
-        theme: buildTheme(),
-        debugShowCheckedModeBanner: false,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
+  await tester.pumpWidget(
+    ProviderScope(
+      // A fresh scope per render: overrides may differ between calls.
+      key: UniqueKey(),
+      overrides: [
+        opportunityRepositoryProvider.overrideWithValue(_SampleRepository()),
+        ...overrides.cast(),
+      ],
+      child: RepaintBoundary(
+        key: _shot,
+        child: MaterialApp(
+          theme: buildTheme(),
+          debugShowCheckedModeBanner: false,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: screen,
         ),
-        home: screen,
       ),
     ),
-  ));
+  );
   await tester.runAsync(() async {
-    await precacheImage(const AssetImage('assets/logo.png'), tester.element(find.byKey(_shot)));
+    await precacheImage(
+      const AssetImage('assets/logo.png'),
+      tester.element(find.byKey(_shot)),
+    );
   });
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 600));
@@ -221,7 +334,8 @@ Future<void> _show(
 Future<void> _capture(WidgetTester tester, String name) async {
   final dir = Platform.environment['SCREENSHOT_DIR'];
   if (dir == null || dir.isEmpty) return;
-  final boundary = tester.renderObject(find.byKey(_shot)) as RenderRepaintBoundary;
+  final boundary =
+      tester.renderObject(find.byKey(_shot)) as RenderRepaintBoundary;
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: 2);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -233,7 +347,8 @@ Future<void> _capture(WidgetTester tester, String name) async {
 void main() {
   setUpAll(_loadFonts);
   tearDown(() {
-    final view = TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
+    final view =
+        TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
     view.resetPhysicalSize();
     view.resetDevicePixelRatio();
   });
@@ -280,13 +395,20 @@ void main() {
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
-      expect(find.text('3 of 3 selected · the free plan\'s limit'), findsOneWidget);
+      expect(
+        find.text('3 of 3 selected · the free plan\'s limit'),
+        findsOneWidget,
+      );
       await _capture(tester, 'domains_full_$name');
     });
 
     testWidgets('home dashboard fits a $name phone', (tester) async {
-      await _show(tester, const HomeTab(), size: size,
-          overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+      await _show(
+        tester,
+        const HomeTab(),
+        size: size,
+        overrides: [sessionProvider.overrideWith(_SignedIn.new)],
+      );
       expect(find.text('Recommended for you'), findsOneWidget);
       expect(find.text('Sample AI Hackathon for Students'), findsOneWidget);
       await _capture(tester, 'home_top_$name');
@@ -334,20 +456,31 @@ void main() {
     });
 
     testWidgets('email code fits a $name phone', (tester) async {
-      await _show(tester, const VerifyEmailScreen(args: VerifyArgs(email: 'student@example.com')),
-          size: size);
+      await _show(
+        tester,
+        const VerifyEmailScreen(args: VerifyArgs(email: 'student@example.com')),
+        size: size,
+      );
       await _capture(tester, 'verify_$name');
       await tester.pumpWidget(const SizedBox()); // stops the resend countdown
     });
 
     testWidgets('password reset fits a $name phone', (tester) async {
-      await _show(tester, const ForgotPasswordScreen(initialEmail: 'student@example.com'), size: size);
+      await _show(
+        tester,
+        const ForgotPasswordScreen(initialEmail: 'student@example.com'),
+        size: size,
+      );
       await _capture(tester, 'forgot_1_$name');
     });
 
     testWidgets('profile editing fits a $name phone', (tester) async {
-      await _show(tester, const ProfileEditScreen(), size: size,
-          overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+      await _show(
+        tester,
+        const ProfileEditScreen(),
+        size: size,
+        overrides: [sessionProvider.overrideWith(_SignedIn.new)],
+      );
       expect(find.text('Edit profile'), findsOneWidget);
       await _capture(tester, 'profile_edit_$name');
       await tester.tap(find.text('B.Tech / B.E.'));
@@ -358,36 +491,124 @@ void main() {
       await _capture(tester, 'profile_edit_lower_$name');
     });
 
+    testWidgets('discovery filters fit a $name phone', (tester) async {
+      await _show(
+        tester,
+        const ExploreTab(),
+        size: size,
+        textScale: 1.3,
+        overrides: [
+          sessionProvider.overrideWith(_SignedIn.new),
+          apiProvider.overrideWithValue(_DiscoveryApi()),
+        ],
+      );
+      await _capture(tester, 'explore_$name');
+      await tester.tap(find.byTooltip('Filters'));
+      await tester.pumpAndSettle();
+      expect(find.text('Participation mode'), findsOneWidget);
+      await _capture(tester, 'explore_filters_$name');
+      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Online'));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Online'));
+      await tester.ensureVisible(find.text('Apply filters'));
+      await tester.tap(find.text('Apply filters'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear filters'), findsOneWidget);
+    });
+
+    testWidgets('saved and detail fit a $name phone', (tester) async {
+      await _show(
+        tester,
+        const SavedTab(),
+        size: size,
+        textScale: 1.3,
+        overrides: [sessionProvider.overrideWith(_SignedIn.new)],
+      );
+      expect(find.text('Sample saved hackathon'), findsOneWidget);
+      await _capture(tester, 'saved_$name');
+      await _show(
+        tester,
+        EventDetailScreen(
+          eventId: 1,
+          initial: _sample(
+            1,
+            'hackathon',
+            'Sample AI Hackathon for Students',
+            closesIn: const Duration(days: 3),
+            mode: 'online',
+          ),
+        ),
+        size: size,
+        textScale: 1.3,
+        overrides: [
+          sessionProvider.overrideWith(_SignedIn.new),
+          apiProvider.overrideWithValue(_DiscoveryApi()),
+        ],
+      );
+      expect(find.byTooltip('Share original link'), findsOneWidget);
+      await _capture(tester, 'detail_$name');
+    });
+
     testWidgets('notifications fit a $name phone', (tester) async {
-      await _show(tester, const NotificationsTab(), size: size,
-          overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+      await _show(
+        tester,
+        const NotificationsTab(),
+        size: size,
+        overrides: [sessionProvider.overrideWith(_SignedIn.new)],
+      );
       expect(find.text('Closing soon'), findsOneWidget);
       await _capture(tester, 'notifications_$name');
     });
   }
 
   testWidgets('home survives large accessibility text', (tester) async {
-    await _show(tester, const HomeTab(), size: const Size(360, 800), textScale: 1.3,
-        overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
+    await _show(
+      tester,
+      const HomeTab(),
+      size: const Size(360, 800),
+      textScale: 1.3,
+      overrides: [sessionProvider.overrideWith(_SignedIn.new)],
+    );
     await _capture(tester, 'home_text130');
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -900));
     await tester.pump(const Duration(milliseconds: 400));
     await _capture(tester, 'home_text130_middle');
   });
 
-  testWidgets('sign-in, registration and profile survive large accessibility text', (tester) async {
-    await _show(tester, const SignInScreen(), size: const Size(360, 800), textScale: 1.3);
-    await _capture(tester, 'signin_text130');
-    await _show(tester, const RegisterScreen(), size: const Size(360, 800), textScale: 1.3);
-    await _capture(tester, 'register_text130');
-    await _show(tester, const ProfileEditScreen(), size: const Size(360, 800), textScale: 1.3,
-        overrides: [sessionProvider.overrideWith(_SignedIn.new)]);
-    await _capture(tester, 'profile_edit_text130');
-    await _show(tester, const VerifyEmailScreen(args: VerifyArgs(email: 'student@example.com')),
-        size: const Size(320, 640), textScale: 1.3);
-    await _capture(tester, 'verify_text130_small');
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'sign-in, registration and profile survive large accessibility text',
+    (tester) async {
+      await _show(
+        tester,
+        const SignInScreen(),
+        size: const Size(360, 800),
+        textScale: 1.3,
+      );
+      await _capture(tester, 'signin_text130');
+      await _show(
+        tester,
+        const RegisterScreen(),
+        size: const Size(360, 800),
+        textScale: 1.3,
+      );
+      await _capture(tester, 'register_text130');
+      await _show(
+        tester,
+        const ProfileEditScreen(),
+        size: const Size(360, 800),
+        textScale: 1.3,
+        overrides: [sessionProvider.overrideWith(_SignedIn.new)],
+      );
+      await _capture(tester, 'profile_edit_text130');
+      await _show(
+        tester,
+        const VerifyEmailScreen(args: VerifyArgs(email: 'student@example.com')),
+        size: const Size(320, 640),
+        textScale: 1.3,
+      );
+      await _capture(tester, 'verify_text130_small');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('domain grid survives large accessibility text', (tester) async {
     await _show(
@@ -414,11 +635,31 @@ void main() {
         body: const SizedBox.expand(),
         bottomNavigationBar: AppBottomNav(
           items: const [
-            NavItem(icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: 'Home'),
-            NavItem(icon: Icons.explore_outlined, activeIcon: Icons.explore_rounded, label: 'Explore'),
-            NavItem(icon: Icons.bookmark_border_rounded, activeIcon: Icons.bookmark_rounded, label: 'Saved'),
-            NavItem(icon: Icons.notifications_none_rounded, activeIcon: Icons.notifications_rounded, label: 'Notifications'),
-            NavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
+            NavItem(
+              icon: Icons.home_outlined,
+              activeIcon: Icons.home_rounded,
+              label: 'Home',
+            ),
+            NavItem(
+              icon: Icons.explore_outlined,
+              activeIcon: Icons.explore_rounded,
+              label: 'Explore',
+            ),
+            NavItem(
+              icon: Icons.bookmark_border_rounded,
+              activeIcon: Icons.bookmark_rounded,
+              label: 'Saved',
+            ),
+            NavItem(
+              icon: Icons.notifications_none_rounded,
+              activeIcon: Icons.notifications_rounded,
+              label: 'Notifications',
+            ),
+            NavItem(
+              icon: Icons.person_outline_rounded,
+              activeIcon: Icons.person_rounded,
+              label: 'Profile',
+            ),
           ],
           currentIndex: Tabs.notifications,
           onTap: (_) {},

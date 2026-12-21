@@ -4,12 +4,14 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'api.dart';
 import 'brand.dart';
 import 'models.dart';
 import 'storage.dart';
+import 'update.dart';
 
 /// Two ways a student hears about something new:
 ///
@@ -26,6 +28,9 @@ const _newItemsNotificationId = 1001;
 const _reminderNotificationId = 1002;
 const channelId = 'opportunities'; // must match the server's FCM channel_id
 const _periodicTaskName = 'studentpulse-check';
+const _updateTaskName = 'studentsphere-update-check';
+const _updateNotificationId = 1003;
+const _updateChannelId = 'app_updates';
 
 // Filled in at build time by build_apk.ps1 from google-services.json.
 const _fbAppId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -42,7 +47,9 @@ bool get firebaseConfigured =>
 /// What a notification says. Kept pure so it can be tested, and worded the
 /// same way as the server's Firebase messages.
 ({String title, String body, String payload}) buildMessage(
-    int count, List<Event> items) {
+  int count,
+  List<Event> items,
+) {
   if (items.isEmpty) return (title: '', body: '', payload: 'feed');
   final top = items.first;
   if (count <= 1) {
@@ -81,7 +88,11 @@ void backgroundDispatcher() {
   Workmanager().executeTask((task, inputData) async {
     WidgetsFlutterBinding.ensureInitialized();
     try {
-      await Notifications.instance.checkForNew();
+      if (task == _updateTaskName) {
+        await Notifications.instance.checkForAppUpdate();
+      } else {
+        await Notifications.instance.checkForNew();
+      }
     } catch (e) {
       debugPrint('background check failed: $e');
     }
@@ -119,14 +130,16 @@ class Notifications {
     );
     await _local
         .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(const AndroidNotificationChannel(
-          channelId,
-          'New opportunities',
-          description:
-              'Hackathons, contests, scholarships and papers that match your interests',
-          importance: Importance.high,
-        ));
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            channelId,
+            'New opportunities',
+            description: 'Hackathons, contests, scholarships and papers that match your interests',
+            importance: Importance.high,
+          ),
+        );
     _localReady = true;
   }
 
@@ -160,8 +173,9 @@ class Notifications {
           if (n == null) return;
           _show(n.title ?? appName, n.body ?? '', _payloadFrom(message.data));
         });
-        FirebaseMessaging.onMessageOpenedApp
-            .listen((message) => onOpen(_payloadFrom(message.data)));
+        FirebaseMessaging.onMessageOpenedApp.listen(
+          (message) => onOpen(_payloadFrom(message.data)),
+        );
         final initial = await FirebaseMessaging.instance.getInitialMessage();
         if (initial != null) launchPayload ??= _payloadFrom(initial.data);
       } catch (e) {
@@ -188,8 +202,10 @@ class Notifications {
   /// Asks Android 13+ for permission. Returns whether we may notify.
   Future<bool> requestPermission() async {
     await _initLocal();
-    final android = _local.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    final android = _local
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     if (android == null) return true;
     final granted = await android.requestNotificationsPermission();
     return granted ?? true;
@@ -198,7 +214,20 @@ class Notifications {
   /// Turn delivery on for the signed-in student.
   Future<void> start(ApiClient api) async {
     if (!await isEnabled()) return;
-    await requestPermission();
+    final permission = await requestPermission();
+    if (permission && updateManifestUrl.isNotEmpty) {
+      try {
+        await Workmanager().registerPeriodicTask(
+          _updateTaskName,
+          _updateTaskName,
+          frequency: const Duration(minutes: 15),
+          constraints: Constraints(networkType: NetworkType.connected),
+          existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+        );
+      } catch (e) {
+        debugPrint('Background app updates unavailable: $e');
+      }
+    }
 
     // Set the starting point now, so the first check does not announce the
     // whole existing database.
@@ -206,7 +235,9 @@ class Notifications {
       try {
         final start = await api.newForMe();
         await appStorage.write(
-            key: StoreKeys.notifyCursor, value: '${start.cursor}');
+          key: StoreKeys.notifyCursor,
+          value: '${start.cursor}',
+        );
       } on ApiException {
         // Offline right now; the background check will set it later.
       }
@@ -231,7 +262,9 @@ class Notifications {
           await Workmanager().cancelByUniqueName(_periodicTaskName);
           debugPrint('instant push active; background check off');
         } catch (e) {
-          debugPrint('could not register phone for push, keeping background check: $e');
+          debugPrint(
+            'could not register phone for push, keeping background check: $e',
+          );
         }
       });
       await messaging.register().timeout(const Duration(seconds: 30));
@@ -241,17 +274,18 @@ class Notifications {
   }
 
   Future<void> _schedulePeriodicCheck() => Workmanager().registerPeriodicTask(
-        _periodicTaskName,
-        _periodicTaskName,
-        frequency: const Duration(minutes: 15),
-        constraints: Constraints(networkType: NetworkType.connected),
-        // Keep the existing schedule across app launches instead of
-        // resetting the 15-minute clock every time the app opens.
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
-      );
+    _periodicTaskName,
+    _periodicTaskName,
+    frequency: const Duration(minutes: 15),
+    constraints: Constraints(networkType: NetworkType.connected),
+    // Keep the existing schedule across app launches instead of
+    // resetting the 15-minute clock every time the app opens.
+    existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+  );
 
   /// Stop all delivery. Used on sign-out, account deletion and the switch.
   Future<void> stop() async {
+    await Workmanager().cancelByUniqueName(_updateTaskName);
     await Workmanager().cancelByUniqueName(_periodicTaskName);
     await _tokenRefresh?.cancel();
     _tokenRefresh = null;
@@ -266,7 +300,9 @@ class Notifications {
 
   Future<void> setEnabled(bool enabled, ApiClient api) async {
     await appStorage.write(
-        key: StoreKeys.notifyEnabled, value: enabled ? '1' : '0');
+      key: StoreKeys.notifyEnabled,
+      value: enabled ? '1' : '0',
+    );
     if (enabled) {
       await start(api);
     } else {
@@ -301,20 +337,72 @@ class Notifications {
     );
     final result = await api.newForMe(afterId: int.tryParse(cursorText ?? ''));
     await appStorage.write(
-        key: StoreKeys.notifyCursor, value: '${result.cursor}');
+      key: StoreKeys.notifyCursor,
+      value: '${result.cursor}',
+    );
 
     // Premium deadline reminders ride along. Shown separately (own id) so
     // a reminder never replaces a "new opportunities" notification.
     final reminder = result.reminder;
     if (reminder != null) {
-      await _show(reminder.title, reminder.body, reminder.payload,
-          id: _reminderNotificationId);
+      await _show(
+        reminder.title,
+        reminder.body,
+        reminder.payload,
+        id: _reminderNotificationId,
+      );
     }
 
-    if (result.count == 0 || result.items.isEmpty) return reminder == null ? 0 : 1;
+    if (result.count == 0 || result.items.isEmpty) {
+      return reminder == null ? 0 : 1;
+    }
     final message = buildMessage(result.count, result.items);
     await _show(message.title, message.body, message.payload);
     return result.count;
+  }
+
+  /// App releases are independent of opportunity delivery and Firebase.
+  /// Android schedules this check when connected (not at precise intervals).
+  Future<void> checkForAppUpdate() async {
+    if (updateManifestUrl.isEmpty || !await isEnabled()) return;
+    final token = await appStorage.read(key: StoreKeys.token);
+    if (token == null || token.isEmpty) return;
+    final info = await PackageInfo.fromPlatform();
+    final installed = int.tryParse(info.buildNumber) ?? 0;
+    final update = await checkForUpdate(installedBuild: installed);
+    if (update == null) return;
+    final announced =
+        int.tryParse(
+          await appStorage.read(key: StoreKeys.updateNotifiedBuild) ?? '',
+        ) ??
+        0;
+    if (update.build <= announced) return;
+    await _initLocal();
+    final android = _local
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (await android?.areNotificationsEnabled() == false) return;
+    await _local.show(
+      id: _updateNotificationId,
+      title: 'Update available',
+      body:
+          'StudentSphere ${update.version} is ready. Tap to update from GitHub.',
+      payload: 'app-update',
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          _updateChannelId,
+          'App updates',
+          channelDescription: 'New signed versions of StudentSphere',
+          importance: Importance.defaultImportance,
+          priority: Priority.defaultPriority,
+        ),
+      ),
+    );
+    await appStorage.write(
+      key: StoreKeys.updateNotifiedBuild,
+      value: '${update.build}',
+    );
   }
 
   /// A sample built from a real item, so a student can confirm notifications
@@ -324,8 +412,12 @@ class Notifications {
     await _show(message.title, message.body, message.payload);
   }
 
-  Future<void> _show(String title, String body, String payload,
-      {int id = _newItemsNotificationId}) async {
+  Future<void> _show(
+    String title,
+    String body,
+    String payload, {
+    int id = _newItemsNotificationId,
+  }) async {
     await _initLocal();
     await _local.show(
       // Same id each time: a newer summary replaces the older one instead of

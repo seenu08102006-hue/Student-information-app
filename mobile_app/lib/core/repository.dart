@@ -11,13 +11,20 @@ import 'recommendations.dart';
 /// backend means one new implementation here and no screen changes.
 abstract class OpportunityRepository {
   /// The student's feed, ranked by the server (domains, categories, recency).
-  Future<FeedPage> recommended({String? category, int page = 1, int pageSize = 20});
+  Future<FeedPage> recommended({
+    String? category,
+    int page = 1,
+    int pageSize = 20,
+  });
 
   /// Everything, newest first, optionally narrowed. Not personalised.
   Future<FeedPage> search({
     String? query,
     String? category,
     String? domain,
+    String? mode,
+    DateTime? from,
+    DateTime? to,
     int page = 1,
     int pageSize = 20,
   });
@@ -25,7 +32,7 @@ abstract class OpportunityRepository {
   /// Deadlines and start dates within [days], soonest first.
   Future<FeedPage> upcoming({int days = 30, int pageSize = 50});
 
-  Future<FeedPage> saved({int page = 1, int pageSize = 20});
+  Future<FeedPage> saved({String? category, int page = 1, int pageSize = 20});
 
   Future<void> setSaved(int eventId, bool saved);
 }
@@ -36,27 +43,40 @@ class SupabaseOpportunityRepository implements OpportunityRepository {
   final ApiClient _api;
 
   @override
-  Future<FeedPage> recommended({String? category, int page = 1, int pageSize = 20}) =>
-      _api.feed(category: category, page: page, pageSize: pageSize);
+  Future<FeedPage> recommended({
+    String? category,
+    int page = 1,
+    int pageSize = 20,
+  }) => _api.feed(category: category, page: page, pageSize: pageSize);
 
   @override
   Future<FeedPage> search({
     String? query,
     String? category,
     String? domain,
+    String? mode,
+    DateTime? from,
+    DateTime? to,
     int page = 1,
     int pageSize = 20,
-  }) =>
-      _api.explore(
-          query: query, category: category, domain: domain, page: page, pageSize: pageSize);
+  }) => _api.explore(
+    query: query,
+    category: category,
+    domain: domain,
+    mode: mode,
+    from: from,
+    to: to,
+    page: page,
+    pageSize: pageSize,
+  );
 
   @override
   Future<FeedPage> upcoming({int days = 30, int pageSize = 50}) =>
       _api.calendar(days: days, pageSize: pageSize);
 
   @override
-  Future<FeedPage> saved({int page = 1, int pageSize = 20}) =>
-      _api.bookmarks(page: page, pageSize: pageSize);
+  Future<FeedPage> saved({String? category, int page = 1, int pageSize = 20}) =>
+      _api.bookmarks(category: category, page: page, pageSize: pageSize);
 
   @override
   Future<void> setSaved(int eventId, bool saved) =>
@@ -64,7 +84,8 @@ class SupabaseOpportunityRepository implements OpportunityRepository {
 }
 
 final opportunityRepositoryProvider = Provider<OpportunityRepository>(
-    (ref) => SupabaseOpportunityRepository(ref.watch(apiProvider)));
+  (ref) => SupabaseOpportunityRepository(ref.watch(apiProvider)),
+);
 
 /// Saves and unsaves made since the lists on screen were loaded, by event id.
 /// Every card for the same item reads this, so Home, Explore and Saved agree
@@ -95,15 +116,26 @@ class SavedOverrides extends Notifier<Map<int, bool>> {
   }
 }
 
-final savedOverridesProvider =
-    NotifierProvider<SavedOverrides, Map<int, bool>>(SavedOverrides.new);
+final savedOverridesProvider = NotifierProvider<SavedOverrides, Map<int, bool>>(
+  SavedOverrides.new,
+);
 
 /// The blocks of the home dashboard.
-enum HomeSection { recommended, upcoming, hackathons, internships, news, research }
+enum HomeSection {
+  recommended,
+  upcoming,
+  hackathons,
+  internships,
+  news,
+  research,
+}
 
 /// One home block's items. Each loads (and fails) on its own, so one slow
 /// source never blanks the whole screen.
-final homeSectionProvider = FutureProvider.family<FeedPage, HomeSection>((ref, section) async {
+final homeSectionProvider = FutureProvider.family<FeedPage, HomeSection>((
+  ref,
+  section,
+) async {
   final repo = ref.watch(opportunityRepositoryProvider);
   switch (section) {
     case HomeSection.recommended:
@@ -111,8 +143,16 @@ final homeSectionProvider = FutureProvider.family<FeedPage, HomeSection>((ref, s
     case HomeSection.upcoming:
       final user = ref.watch(sessionProvider.select((s) => s.user));
       final page = await repo.upcoming(days: 45, pageSize: 60);
-      final ordered = user == null ? page.items.take(4).toList() : orderUpcoming(page.items, user, limit: 4);
-      return FeedPage(items: ordered, page: 1, pageSize: 4, total: page.total, hasMore: page.total > 4);
+      final ordered = user == null
+          ? page.items.take(4).toList()
+          : orderUpcoming(page.items, user, limit: 4);
+      return FeedPage(
+        items: ordered,
+        page: 1,
+        pageSize: 4,
+        total: page.total,
+        hasMore: page.total > 4,
+      );
     case HomeSection.hackathons:
       return repo.recommended(category: 'hackathon', pageSize: 8);
     case HomeSection.internships:

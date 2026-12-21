@@ -21,17 +21,30 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.screen, 0, AppSpace.sm, AppSpace.sm),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.screen,
+        0,
+        AppSpace.sm,
+        AppSpace.sm,
+      ),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Semantics(header: true, child: Text(title, style: AppText.title)),
+                Semantics(
+                  header: true,
+                  child: Text(title, style: AppText.title),
+                ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
-                  Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.caption),
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.caption,
+                  ),
                 ],
               ],
             ),
@@ -41,7 +54,7 @@ class SectionHeader extends StatelessWidget {
               onPressed: onAction,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(48, 36),
+                minimumSize: const Size(48, 48),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -65,12 +78,12 @@ class SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Semantics(
-          header: true,
-          child: Text(text.toUpperCase(), style: AppText.overline),
-        ),
-      );
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Semantics(
+      header: true,
+      child: Text(text.toUpperCase(), style: AppText.overline),
+    ),
+  );
 }
 
 /// Looks like a search field; opens the real search when tapped.
@@ -85,6 +98,7 @@ class SearchLauncher extends StatelessWidget {
     return Semantics(
       button: true,
       label: hint,
+      onTap: onTap,
       excludeSemantics: true,
       child: Container(
         decoration: BoxDecoration(
@@ -103,13 +117,19 @@ class SearchLauncher extends StatelessWidget {
               child: Row(
                 children: [
                   const SizedBox(width: 16),
-                  const Icon(Icons.search_rounded, color: AppColors.textMuted, size: 22),
+                  const Icon(
+                    Icons.search_rounded,
+                    color: AppColors.textMuted,
+                    size: 22,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text(hint,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.body.copyWith(color: AppColors.textMuted)),
+                    child: Text(
+                      hint,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.body.copyWith(color: AppColors.textMuted),
+                    ),
                   ),
                   Container(
                     width: 36,
@@ -119,7 +139,11 @@ class SearchLauncher extends StatelessWidget {
                       color: AppColors.lightPurple,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.tune_rounded, size: 19, color: AppColors.purple),
+                    child: const Icon(
+                      Icons.tune_rounded,
+                      size: 19,
+                      color: AppColors.purple,
+                    ),
                   ),
                 ],
               ),
@@ -213,7 +237,10 @@ class UserAvatar extends StatelessWidget {
         gradient: AppColors.brandGradient,
       ),
       child: Container(
-        decoration: const BoxDecoration(color: AppColors.lightPurple, shape: BoxShape.circle),
+        decoration: const BoxDecoration(
+          color: AppColors.lightPurple,
+          shape: BoxShape.circle,
+        ),
         alignment: Alignment.center,
         child: Text(
           initials,

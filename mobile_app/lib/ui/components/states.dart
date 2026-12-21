@@ -52,18 +52,21 @@ class EmptyState extends StatelessWidget {
                   Text(title, style: AppText.label.copyWith(fontSize: 14)),
                   if (message.isNotEmpty) ...[
                     const SizedBox(height: 3),
-                    Text(message, style: AppText.caption.copyWith(height: 1.45)),
+                    Text(
+                      message,
+                      style: AppText.caption.copyWith(height: 1.45),
+                    ),
                   ],
                   if (action != null) ...[
                     const SizedBox(height: 10),
                     SizedBox(
-                      height: 36,
+                      height: 48,
                       child: TextButton(
                         onPressed: onAction,
                         style: TextButton.styleFrom(
                           padding: EdgeInsets.zero,
-                          minimumSize: const Size(0, 36),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          minimumSize: const Size(48, 48),
+                          tapTargetSize: MaterialTapTargetSize.padded,
                         ),
                         child: Text(actionLabel!),
                       ),
@@ -88,7 +91,11 @@ class EmptyState extends StatelessWidget {
             Text(title, textAlign: TextAlign.center, style: AppText.title),
             if (message.isNotEmpty) ...[
               const SizedBox(height: AppSpace.xs),
-              Text(message, textAlign: TextAlign.center, style: AppText.bodySecondary),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: AppText.bodySecondary,
+              ),
             ],
             if (action != null) ...[
               const SizedBox(height: AppSpace.lg),
@@ -129,12 +136,12 @@ class LoadingView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const Center(
-        child: SizedBox(
-          width: 26,
-          height: 26,
-          child: CircularProgressIndicator(strokeWidth: 2.4),
-        ),
-      );
+    child: SizedBox(
+      width: 26,
+      height: 26,
+      child: CircularProgressIndicator(strokeWidth: 2.4),
+    ),
+  );
 }
 
 /// A soft light sweeping across grey shapes while content loads.
@@ -151,7 +158,17 @@ class _ShimmerState extends State<Shimmer> with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1300),
-  )..repeat();
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.of(context).disableAnimations) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
 
   @override
   void dispose() {
@@ -171,7 +188,11 @@ class _ShimmerState extends State<Shimmer> with SingleTickerProviderStateMixin {
         return ShaderMask(
           blendMode: BlendMode.srcATop,
           shaderCallback: (bounds) => LinearGradient(
-            colors: const [Color(0xFFEDEFF5), Color(0xFFF8F9FC), Color(0xFFEDEFF5)],
+            colors: const [
+              Color(0xFFEDEFF5),
+              Color(0xFFF8F9FC),
+              Color(0xFFEDEFF5),
+            ],
             stops: [t - 0.3, t, t + 0.3].map((s) => s.clamp(0.0, 1.0)).toList(),
             begin: Alignment.centerLeft,
             end: Alignment.centerRight,
@@ -185,7 +206,12 @@ class _ShimmerState extends State<Shimmer> with SingleTickerProviderStateMixin {
 
 /// One grey placeholder shape. Wrap a group of these in a [Shimmer].
 class SkeletonBox extends StatelessWidget {
-  const SkeletonBox({super.key, this.width, required this.height, this.radius = 8});
+  const SkeletonBox({
+    super.key,
+    this.width,
+    required this.height,
+    this.radius = 8,
+  });
 
   final double? width;
   final double height;
@@ -193,24 +219,28 @@ class SkeletonBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        width: width,
-        height: height,
-        decoration: BoxDecoration(
-          color: const Color(0xFFEDEFF5),
-          borderRadius: BorderRadius.circular(radius),
-        ),
-      );
+    width: width,
+    height: height,
+    decoration: BoxDecoration(
+      color: const Color(0xFFEDEFF5),
+      borderRadius: BorderRadius.circular(radius),
+    ),
+  );
 }
 
 /// Placeholders shaped like the content they stand in for.
 class LoadingSkeleton extends StatelessWidget {
-  const LoadingSkeleton.cards({super.key, this.count = 2, this.width = 288, this.height = 206})
-      : horizontal = true;
+  const LoadingSkeleton.cards({
+    super.key,
+    this.count = 2,
+    this.width = 288,
+    this.height = 206,
+  }) : horizontal = true;
 
   const LoadingSkeleton.rows({super.key, this.count = 3})
-      : horizontal = false,
-        width = double.infinity,
-        height = null;
+    : horizontal = false,
+      width = double.infinity,
+      height = null;
 
   final bool horizontal;
   final int count;
@@ -261,30 +291,44 @@ class LoadingSkeleton extends StatelessWidget {
       ),
     );
 
-    return Shimmer(
-      child: horizontal
-          ? SizedBox(
-              height: height! + 16,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(AppSpace.screen, 2, AppSpace.screen, 14),
-                itemCount: count,
-                separatorBuilder: (_, _) => const SizedBox(width: AppSpace.sm),
-                itemBuilder: (_, _) => card,
-              ),
-            )
-          : Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpace.screen),
-              child: Column(
-                children: [
-                  for (var i = 0; i < count; i++) ...[
-                    if (i > 0) const SizedBox(height: AppSpace.sm),
-                    card,
-                  ],
-                ],
-              ),
-            ),
+    return Semantics(
+      label: 'Loading opportunities',
+      liveRegion: true,
+      child: ExcludeSemantics(
+        child: Shimmer(
+          child: horizontal
+              ? SizedBox(
+                  height: height! + 16,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.screen,
+                      2,
+                      AppSpace.screen,
+                      14,
+                    ),
+                    itemCount: count,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(width: AppSpace.sm),
+                    itemBuilder: (_, _) => card,
+                  ),
+                )
+              : Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpace.screen,
+                  ),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < count; i++) ...[
+                        if (i > 0) const SizedBox(height: AppSpace.sm),
+                        card,
+                      ],
+                    ],
+                  ),
+                ),
+        ),
+      ),
     );
   }
 }
