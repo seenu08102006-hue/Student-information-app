@@ -48,7 +48,6 @@ void main() {
 
   testWidgets('common controls have labelled 48 dp targets', (tester) async {
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(),
@@ -95,6 +94,7 @@ void main() {
     );
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    semantics.dispose();
   });
 
   testWidgets('reduced motion skeleton has no repeating animation', (
