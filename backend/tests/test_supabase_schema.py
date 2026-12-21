@@ -152,7 +152,7 @@ def test_no_table_is_reachable_through_the_api(conn, table, role_is_user):
 
 def test_anon_can_read_taxonomy_but_nothing_personal(conn):
     taxonomy = _as(conn, None, "select public.sp_taxonomy()")
-    assert taxonomy["free_domain_limit"] == 3
+    assert taxonomy["free_domain_limit"] is None
     assert {"key": "ai", "label": "Artificial Intelligence"} in taxonomy["domains"]
     assert any(c["key"] == "hackathon" for c in taxonomy["categories"])
     for call in ("public.sp_me()", "public.sp_feed()", "public.sp_delete_me()"):
@@ -182,9 +182,9 @@ def test_signup_metadata_becomes_a_clean_profile(conn):
     assert me["skills"] == ["Python", "Flutter", "x" * 40]  # trimmed, repeats in any case dropped
     assert me["id"] == user and me["email"] == "a@example.com"
     assert me["name"] == "Asha" and me["graduation_year"] == 2027
-    assert me["domains"] == ["ai", "cse", "ece"]  # unknown and duplicates dropped, free limit kept
+    assert me["domains"] == ["ai", "cse", "ece"]  # unknown and duplicates dropped
     assert me["categories"] == ["hackathon"]
-    assert me["is_premium"] is False and me["domain_limit"] == 3
+    assert me["is_premium"] is False and me["domain_limit"] is None
 
 
 def test_bad_signup_metadata_never_blocks_the_account(conn):
@@ -194,14 +194,16 @@ def test_bad_signup_metadata_never_blocks_the_account(conn):
     assert me["skills"] == [] and me["degree"] == "" and me["academic_year"] == ""
 
 
-def test_update_profile_enforces_the_free_limit(conn):
+def test_update_profile_allows_all_domains_with_request_cap(conn):
     user = _signup(conn, "a@example.com")
     me = _as(conn, user, "select public.sp_update_profile(%s::jsonb)",
              (json.dumps({"name": " Ravi ", "domains": ["ai", "cse"], "categories": ["contest"]}),))
     assert me["name"] == "Ravi" and me["domains"] == ["ai", "cse"] and me["categories"] == ["contest"]
-    with pytest.raises(errors.InvalidParameterValue, match="up to 3 study domains"):
-        _as(conn, user, "select public.sp_update_profile(%s::jsonb)",
+    result = _as(conn, user, "select public.sp_update_profile(%s::jsonb)",
             (json.dumps({"domains": ["ai", "cse", "ece", "mechanical"]}),))
+    assert len(result["domains"]) == 4
+    with pytest.raises(errors.InvalidParameterValue, match="Too many domain values"):
+        _as(conn, user, "select public.sp_update_profile(%s::jsonb)", (json.dumps({"domains": ["ai"] * 257}),))
 
 
 def test_update_profile_details_and_skills(conn):
@@ -552,3 +554,109 @@ def test_goal_assistant_entitlement_history_and_grading(conn):
         assert _as(conn,a,"select sp_goal_ai_history(%s,'list')",(gid,))["items"]==[]
     finally:
         conn.execute("update sp_ai_feature_config set enabled=false where feature='quiz'")
+
+# --- StudentSphere subscription regression ----------------------------------
+
+def _billing_record(conn, user, token, state="active", *, ack=True, plan="monthly",
+                    expires=1, linked=None, checked=None, test=False):
+    now = datetime.now(timezone.utc)
+    return conn.execute(
+        """select public.sp_billing_record(%s,%s,'encrypted-fixture',%s,
+         'studentsphere_pro',%s,%s,%s,%s,true,%s,%s,%s)""",
+        (user,token,linked,plan,state,now,now+timedelta(days=expires),ack,test,checked or now)
+    ).fetchone()[0]
+
+
+def test_billing_private_server_owned_and_legacy_grant(conn):
+    a = _signup(conn, "billing-a@example.com")
+    b = _signup(conn, "billing-b@example.com")
+    status = _as(conn, a, "select public.sp_billing_status()")
+    assert not status["payments_enabled"] and not status["is_premium"]
+    assert status["account_binding"] != _as(conn,b,"select public.sp_billing_status()")["account_binding"]
+    assert not any(f["id"].startswith("ai_") for f in status["features"])
+    for query in ("select count(*) from public.sp_billing_purchases",
+                  "select public.sp_billing_context(auth.uid())",
+                  "select public.sp_billing_metrics()",
+                  "select count(*) from public.sp_feature_config"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn, a, query)
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,None,"select public.sp_billing_status()")
+    conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
+    assert _as(conn,a,"select public.sp_billing_status()")["is_premium"]
+    assert _as(conn,a,"select public.sp_me()")["is_premium"]
+    assert not _as(conn,b,"select public.sp_me()")["is_premium"]
+
+
+def test_billing_lifecycle_ownership_and_replacement(conn):
+    a = _signup(conn,"play-a@example.com")
+    b = _signup(conn,"play-b@example.com")
+    for u in (a,b): _as(conn,u,"select public.sp_billing_status()")
+    token = uuid.uuid4().hex*2
+    successor = uuid.uuid4().hex*2
+    def pro():
+        return _as(conn,a,"select public.sp_billing_status()")["is_premium"]
+    _billing_record(conn,a,token,"pending",ack=False)
+    assert not pro()
+    _billing_record(conn,a,token,"active",ack=False)
+    assert not pro()
+    _billing_record(conn,a,token)
+    assert pro()
+    count=conn.execute("select count(*) from sp_billing_events where token_hash=%s", (token,)).fetchone()[0]
+    with pytest.raises(errors.InsufficientPrivilege):
+        _billing_record(conn,b,token)
+    assert not _as(conn,b,"select public.sp_billing_status()")["is_premium"]
+    for state,expected in [("canceled",True),("grace",True),("hold",False),("active",True),("paused",False),("expired",False),("active",True),("revoked",False),("active",True)]:
+        _billing_record(conn,a,token,state)
+        assert pro() is expected
+    assert conn.execute("select count(*) from sp_billing_events where token_hash=%s",(token,)).fetchone()[0]>count
+    _billing_record(conn,a,successor,plan="yearly",linked=token)
+    assert pro()
+    assert _as(conn,a,"select public.sp_billing_status()")["subscription"]["plan"]=="yearly"
+    assert _billing_record(conn,a,token)["result"]=="replaced"
+    _billing_record(conn,a,successor,"expired",plan="yearly",expires=-1)
+    assert not pro()
+    assert not _as(conn,a,"select public.sp_me()")["is_premium"]
+    # Deleted account cannot be silently transferred.
+    _as(conn,a,"select public.sp_delete_me()")
+    assert conn.execute("select encrypted_token,user_id from sp_billing_purchases where token_hash=%s",(successor,)).fetchone()==(None,None)
+    with pytest.raises(errors.InsufficientPrivilege):
+        _billing_record(conn,b,successor)
+
+
+def test_pro_reports_tracking_and_downgrade(conn):
+    a=_signup(conn,"report@example.com")
+    b=_signup(conn,"other@example.com")
+    event=_event(conn,"Contest","contest",["ai"],deadline_in_days=0.02)
+    _as(conn,a,"select public.sp_save(%s)",(event,))
+    _as(conn,b,"select public.sp_save(%s)",(event,))
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select public.sp_learning_report(7)")
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select public.sp_opportunity_tracking_set(%s,'applied',array[60])",(event,))
+    conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
+    report=_as(conn,a,"select public.sp_learning_report(30)")
+    assert len(report["days"])==30 and report["total_seconds"]==0
+    result=_as(conn,a,"select public.sp_opportunity_tracking_set(%s,'applied',array[60,1440])",(event,))
+    assert result["status"]=="applied" and result["offsets"]==[60,1440]
+    assert _as(conn,b,"select public.sp_opportunity_tracking_get(%s)",(event,))["status"] is None
+    assert len(_as(conn,a,"select public.sp_due_deadline_reminders()")["items"])==2
+    assert _as(conn,a,"select public.sp_due_deadline_reminders()")["items"]==[]
+    conn.execute("update sp_profiles set premium_until=null where user_id=%s",(a,))
+    assert _as(conn,a,"select public.sp_opportunity_tracking_get(%s)",(event,))["status"]=="applied"
+    assert _as(conn,a,"select public.sp_due_deadline_reminders()")["items"]==[]
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select public.sp_learning_report(7)")
+    assert conn.execute("select count(*) from sp_saved where user_id=%s",(a,)).fetchone()[0]==1
+
+
+def test_play_test_mode_off_and_stale_verification(conn):
+    a=_signup(conn,"test-mode@example.com")
+    _as(conn,a,"select public.sp_billing_status()")
+    token=uuid.uuid4().hex*2
+    with pytest.raises(errors.InsufficientPrivilege):
+        _billing_record(conn,a,token,test=True)
+    latest=datetime.now(timezone.utc)
+    _billing_record(conn,a,token,"hold",checked=latest)
+    assert _billing_record(conn,a,token,"active",checked=latest-timedelta(seconds=2))["result"]=="stale"
+    assert not _as(conn,a,"select public.sp_billing_status()")["is_premium"]

@@ -32,6 +32,14 @@ class AuthSession {
     );
   }
 
+  /// Identity comparison only; authorization still happens on the server.
+  String? get subject {
+    try {
+      final parts = accessToken.split('.');
+      return (jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(parts[1])))) as Map)['sub'] as String?;
+    } catch (_) { return null; }
+  }
+
   String encode() => jsonEncode({
     'access': accessToken,
     'refresh': refreshToken,
@@ -252,6 +260,9 @@ class ApiClient {
     }
     final stored = AuthSession.decode(raw);
     if (stored == null || stored.refreshToken.isEmpty) return null;
+    if (_session?.subject != null && stored.subject != _session?.subject) {
+      throw ApiException('Account changed. Sign in again.', statusCode: 401);
+    }
     return stored.refreshToken == _session?.refreshToken ? null : stored;
   }
 
@@ -669,30 +680,34 @@ class ApiClient {
     plans: const [],
     freeFeatures: const [
       'Hackathon, contest, research and news discovery',
-      'Study domains matched to you',
+      'Unlimited opportunity domains',
       'Notifications for new matches',
       'Event calendar, registration links and bookmarks',
     ],
     premiumFeatures: const [
-      'Follow unlimited study domains',
-      'Deadline reminders for saved items',
+      'Learning reports',
+      'Custom deadline reminders and opportunity tracking',
     ],
   );
 
-  Future<SubscriptionStatus> billingStatus() async {
-    final user = await me();
-    return SubscriptionStatus(
-      paymentsEnabled: false,
-      isPremium: user.isPremium,
-      premiumUntil: user.premiumUntil,
-    );
-  }
+  Future<Map<String, dynamic>> entitlementStatus() => _rpc('sp_billing_status');
 
-  Future<String> startCheckout(String planCode) async =>
-      throw ApiException('Payments are not available yet.');
+  Future<SubscriptionStatus> billingStatus() async =>
+      SubscriptionStatus.fromJson(await entitlementStatus());
 
-  Future<void> cancelSubscription() async =>
-      throw ApiException('Payments are not available yet.');
+  Future<Map<String, dynamic>> verifyPlayPurchase(String purchaseToken) async =>
+      Map<String, dynamic>.from(await _asUser('POST', '/functions/v1/verify-play-purchase',
+          body: {'purchase_token': purchaseToken}) as Map);
+
+  Future<Map<String, dynamic>> refreshPlaySubscription() async =>
+      Map<String, dynamic>.from(await _asUser('POST', '/functions/v1/refresh-subscription', body: {}) as Map);
+
+  Future<Map<String, dynamic>> learningReport(int days) => _rpc('sp_learning_report', {'p_days': days});
+  Future<Map<String, dynamic>> opportunityTracking(int event) =>
+      _rpc('sp_opportunity_tracking_get', {'p_event': event});
+  Future<Map<String, dynamic>> setOpportunityTracking(int event, {String? status, List<int>? offsets}) =>
+      _rpc('sp_opportunity_tracking_set', {'p_event': event, 'p_status': status, 'p_offsets': offsets});
+  Future<Map<String, dynamic>> dueDeadlineReminders() => _rpc('sp_due_deadline_reminders');
 
   /// Cheap reachability probe.
   Future<bool> ping() async => await diagnose() == null;

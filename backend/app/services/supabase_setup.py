@@ -70,11 +70,10 @@ def apply_schema() -> None:
         conn.execute(
             text(
                 "insert into public.sp_settings (key, value) values "
-                "('free_domain_limit', to_jsonb(cast(:limit as integer))), "
                 "('feed_max_age_days', to_jsonb(cast(:days as integer))) "
                 "on conflict (key) do update set value = excluded.value"
             ),
-            {"limit": config.FREE_DOMAIN_LIMIT, "days": config.FEED_MAX_AGE_DAYS},
+            {"days": config.FEED_MAX_AGE_DAYS},
         )
     log.info("supabase schema applied (%d labels)", len(labels))
 

@@ -396,7 +396,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
       expect(
-        find.text('3 of 3 selected · the free plan\'s limit'),
+        find.text('3 of 3 selected'),
         findsOneWidget,
       );
       await _capture(tester, 'domains_full_$name');

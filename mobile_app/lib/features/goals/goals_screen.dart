@@ -10,6 +10,7 @@ import '../../core/providers.dart';
 import '../../core/models.dart';
 import '../../core/notifications.dart';
 import 'goal_wizard.dart';
+import '../subscriptions/pro_tools.dart';
 
 typedef Json = Map<String,dynamic>;
 List<Json> rows(Object? value) => (value as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
@@ -345,6 +346,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
     var count=0;while(dates.contains(goalDate(day))){count++;day=DateTime(day.year,day.month,day.day-1);}return count;
   }
   Widget _analytics()=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    OutlinedButton.icon(onPressed:_offline?null:()=>openLearningReport(context,ref),icon:const Icon(Icons.analytics_outlined),label:const Text('Weekly & monthly reports • Pro')),
     _panel('Progress',Column(children:[LinearProgressIndicator(value:_total==0?0:(_done/_total).clamp(0.0,1.0).toDouble()),const SizedBox(height:12),Text('$_done of $_total tasks completed or skipped'),Text('${(_actual/3600).toStringAsFixed(1)} total study hours')])),
     _panel('Study activity',Column(children:[
       Row(children:[_stat('7-day hours',(_studySince(DateTime.now().subtract(const Duration(days:7)))/3600).toStringAsFixed(1)),_stat('30-day hours',(_studySince(DateTime.now().subtract(const Duration(days:30)))/3600).toStringAsFixed(1)),_stat('Streak','$_streak days')]),

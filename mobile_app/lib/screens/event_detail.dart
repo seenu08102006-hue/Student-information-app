@@ -8,6 +8,7 @@ import '../core/brand.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../ui/theme.dart';
+import '../features/subscriptions/pro_tools.dart';
 import '../ui/widgets.dart';
 
 /// One announcement in full. Opened with an [Event] already in hand (from a
@@ -153,6 +154,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
           leading: BackButton(onPressed: _leave),
           title: Text(event?.categoryLabel ?? 'Details'),
           actions: [
+            if (event?.bookmarked == true)
+              IconButton(onPressed:()=>openOpportunityTracking(context,ref,event!), tooltip:'Track & reminders · Pro',icon:const Icon(Icons.assignment_outlined)),
             if (event != null)
               IconButton(
                 onPressed: _toggleBookmark,

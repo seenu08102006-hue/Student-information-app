@@ -354,11 +354,28 @@ class Notifications {
       readStoredSession: () => appStorage.read(key: StoreKeys.token),
     );
     final result = await api.newForMe(afterId: int.tryParse(cursorText ?? ''));
+    final activeToken=AuthSession.decode(await appStorage.read(key: StoreKeys.token));
+    if(activeToken?.subject==null||activeToken?.subject!=AuthSession.decode(token)?.subject)return 0;
     await appStorage.write(
       key: StoreKeys.notifyCursor,
       value: '${result.cursor}',
     );
 
+    // Independent Pro reminder RPC; basic discovery continues even when
+    // the new endpoint is unavailable on an older server.
+    try {
+      final reminders=await api.dueDeadlineReminders();
+      // Do not display if the account switched during the request.
+      final current=AuthSession.decode(await appStorage.read(key: StoreKeys.token));
+      if(current?.subject != null && current?.subject==AuthSession.decode(token)?.subject) {
+        for(final raw in reminders['items'] as List? ?? []) {
+          final item=Map<String,dynamic>.from(raw as Map);
+          final event=item['event_id'] as int;
+          await _show('Upcoming deadline', '${item['title']} · ${item['deadline']} UTC', 'event:$event',
+            id: 100000+(event*7+(item['offset_minutes'] as int)).abs()%1000000000);
+        }
+      }
+    }catch(_){}
     // Premium deadline reminders ride along. Shown separately (own id) so
     // a reminder never replaces a "new opportunities" notification.
     final reminder = result.reminder;

@@ -2,444 +2,122 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../core/brand.dart';
-import '../core/models.dart';
-import '../core/providers.dart';
-import '../ui/theme.dart';
-import '../ui/widgets.dart';
+import '../features/subscriptions/entitlement_service.dart';
+import '../features/subscriptions/google_play_billing_service.dart';
 
-/// Plans and subscription management.
-///
-/// Payment happens on the payment provider's own page. Premium switches on
-/// only after the provider confirms the payment to the StudentSphere server;
-/// nothing this app reports can unlock it. That is why there is a "Check
-/// again" step instead of an instant success screen.
+/// Exactly two tiers; actual Google Play localized prices are displayed only
+/// when verified store metadata is available. No external checkout links.
 class PremiumScreen extends ConsumerStatefulWidget {
   const PremiumScreen({super.key});
-
   @override
-  ConsumerState<PremiumScreen> createState() => _PremiumScreenState();
+  ConsumerState<PremiumScreen> createState()=>_PremiumScreenState();
 }
-
-class _PremiumScreenState extends ConsumerState<PremiumScreen>
-    with WidgetsBindingObserver {
-  PlanCatalog? _catalog;
-  SubscriptionStatus? _status;
-  String? _error;
-  String? _busyPlan;
-  bool _waitingForPayment = false;
-
+class _PremiumScreenState extends ConsumerState<PremiumScreen> {
+  String _plan='monthly';
+  late final FeatureEntitlementService _entitlements;
+  late final GooglePlayBillingService _billing;
   @override
-  void initState() {
+  void initState(){
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _load();
+    _entitlements=ref.read(entitlementServiceProvider);
+    _billing=ref.read(googlePlayBillingProvider);
+    WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_refresh();});
   }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  /// Coming back from the payment page: look again straight away.
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _waitingForPayment) {
-      _refresh();
-    }
-  }
-
-  Future<void> _load() async {
-    final api = ref.read(apiProvider);
-    try {
-      final results = await Future.wait([api.plans(), api.billingStatus()]);
-      if (!mounted) return;
-      setState(() {
-        _catalog = results[0] as PlanCatalog;
-        _status = results[1] as SubscriptionStatus;
-        _error = null;
-      });
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    }
-  }
-
   Future<void> _refresh() async {
-    await _load();
-    try {
-      await ref.read(sessionProvider.notifier).refreshUser();
-    } on ApiException {
-      // The status above already tells the story; this just updates the badge.
-    }
-    if (!mounted) return;
-    if (ref.read(userProvider).isPremium) {
-      setState(() => _waitingForPayment = false);
-      _toast('Premium is on. Thank you!');
+    await _entitlements.refreshEntitlements(reverify:playBillingBuild);
+    await _billing.loadProducts();
+  }
+  Future<void> _open(Uri url) async {
+    if(!await launchUrl(url,mode:LaunchMode.externalApplication)&&mounted){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not open this page.')));
     }
   }
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  String _date(String? iso){
+    final value=DateTime.tryParse(iso??'')?.toLocal();
+    return value==null?'Not available':MaterialLocalizations.of(context).formatMediumDate(value);
   }
-
-  Future<void> _subscribe(Plan plan) async {
-    setState(() => _busyPlan = plan.code);
-    try {
-      final url = await ref.read(apiProvider).startCheckout(plan.code);
-      if (url.isEmpty) {
-        _toast('The payment page could not be created. Try again later.');
-        return;
-      }
-      final opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-      if (opened) {
-        setState(() => _waitingForPayment = true);
-      } else {
-        _toast('Could not open the payment page.');
-      }
-    } on ApiException catch (e) {
-      _toast(e.message);
-    } finally {
-      if (mounted) setState(() => _busyPlan = null);
-    }
-  }
-
-  Future<void> _cancel() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Stop renewing?'),
-        content: const Text(
-          'You keep Premium until the end of the period you already paid for. '
-          'You will not be charged again.',
-          style: TextStyle(height: 1.5),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Keep it')),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Stop renewing'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    try {
-      await ref.read(apiProvider).cancelSubscription();
-      _toast('Renewal stopped. Premium stays until the paid period ends.');
-      await _load();
-    } on ApiException catch (e) {
-      _toast(e.message);
-    }
-  }
-
-  String _date(String? iso) {
-    final d = iso == null ? null : DateTime.tryParse(iso)?.toLocal();
-    if (d == null) return '';
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    return '${d.day} ${months[d.month - 1]} ${d.year}';
-  }
-
+  Widget _benefit(String text,{bool pro=false})=>Padding(
+    padding:const EdgeInsets.symmetric(vertical:5),
+    child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Icon(pro?Icons.auto_awesome_outlined:Icons.check_circle_outline,size:20),
+      const SizedBox(width:10),Expanded(child:Text(text)),
+    ]),
+  );
   @override
-  Widget build(BuildContext context) {
-    final user = ref.watch(sessionProvider.select((s) => s.user));
-    final catalog = _catalog;
-    final status = _status;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('$appName Premium')),
-      body: catalog == null || status == null
-          ? (_error != null
-              ? StateMessage(
-                  icon: Icons.cloud_off_rounded,
-                  title: 'Could not load plans',
-                  message: _error!,
-                  actionLabel: 'Try again',
-                  onAction: _load,
-                )
-              : const LoadingView())
-          : RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 36),
-                children: [
-                  _CurrentPlan(
-                    isPremium: user?.isPremium ?? false,
-                    until: _date(status.premiumUntil),
-                    status: status,
-                    renews: _date(status.renewsOrEnds),
-                  ),
-                  if (_waitingForPayment) ...[
-                    const SizedBox(height: 14),
-                    _Notice(
-                      icon: Icons.hourglass_top_rounded,
-                      color: AppColors.accent,
-                      text:
-                          'Finish paying on the payment page. When you come back, '
-                          'Premium turns on once the payment provider confirms it.',
-                      actionLabel: 'Check again',
-                      onAction: _refresh,
-                    ),
-                  ],
-                  const SizedBox(height: 26),
-                  const SectionLabel('Free'),
-                  for (final f in catalog.freeFeatures) _Feature(f, muted: true),
-                  const SizedBox(height: 22),
-                  const SectionLabel('Premium adds'),
-                  for (final f in catalog.premiumFeatures) _Feature(f),
-                  const SizedBox(height: 26),
-                  if (!catalog.paymentsEnabled)
-                    const _Notice(
-                      icon: Icons.info_outline_rounded,
-                      color: AppColors.warning,
-                      text:
-                          'Payments are not switched on for this server yet, so '
-                          'plans cannot be bought. Prices below are what they will cost.',
-                    ),
-                  if (!(user?.isPremium ?? false) || !status.hasRunningSubscription) ...[
-                    const SizedBox(height: 14),
-                    const SectionLabel('Choose a plan'),
-                    for (final plan in catalog.plans)
-                      _PlanTile(
-                        plan: plan,
-                        busy: _busyPlan == plan.code,
-                        enabled: catalog.paymentsEnabled &&
-                            _busyPlan == null &&
-                            !status.hasRunningSubscription,
-                        onTap: () => _subscribe(plan),
-                      ),
-                  ],
-                  if (status.hasRunningSubscription && !status.willCancel) ...[
-                    const SizedBox(height: 22),
-                    OutlinedButton(
-                      onPressed: _cancel,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.textPrimary,
-                        side: const BorderSide(color: AppColors.border),
-                        minimumSize: const Size.fromHeight(48),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                      ),
-                      child: const Text('Stop renewing'),
-                    ),
-                  ],
-                  const SizedBox(height: 20),
-                  const Text(
-                    'Subscriptions renew automatically until you stop them here. '
-                    'You can also delete your account in Profile, which cancels billing immediately.',
-                    style: TextStyle(
-                        color: AppColors.textMuted, fontSize: 12, height: 1.5),
-                  ),
+  Widget build(BuildContext context){
+    // Keep existing app theme; this screen also follows system dark mode.
+    final dark=MediaQuery.platformBrightnessOf(context)==Brightness.dark;
+    return Theme(data:dark?ThemeData.dark(useMaterial3:true):Theme.of(context),
+      child:ListenableBuilder(listenable:Listenable.merge([_entitlements,_billing]),builder:(context,_){
+        final snapshot=_entitlements.snapshot,status=snapshot?.status;
+        final pro=_entitlements.isPro(),scheme=Theme.of(context).colorScheme;
+        final product=_billing.products[_plan];
+        final eligible=_billing.enabled&&product!=null&&!_billing.busy;
+        final active=['active','grace','canceled','paused','hold'].contains(status?.status);
+        final canChange=!active||(_billing.hasVerifiedDevicePurchase&&status?.plan!=_plan);
+        final benefits=snapshot?.features??const <FeatureEntitlement>[];
+        return Scaffold(
+          appBar:AppBar(title:const Text('StudentSphere Pro'),actions:[
+            IconButton(tooltip:'Refresh subscription',onPressed:_entitlements.loading?null:_refresh,icon:const Icon(Icons.refresh)),
+          ]),
+          body:RefreshIndicator(onRefresh:_refresh,child:ListView(
+            padding:const EdgeInsets.fromLTRB(20,12,20,36),physics:const AlwaysScrollableScrollPhysics(),
+            children:[
+              Card(color:scheme.primaryContainer,margin:EdgeInsets.zero,child:Padding(padding:const EdgeInsets.all(20),child:Column(
+                crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  Row(children:[Icon(pro?Icons.workspace_premium:Icons.school_outlined,color:scheme.onPrimaryContainer),const SizedBox(width:8),
+                    Text(snapshot==null?'Checking plan':_entitlements.getCurrentPlan(),style:TextStyle(color:scheme.onPrimaryContainer,fontWeight:FontWeight.bold))]),
+                  const SizedBox(height:12),
+                  Text('Make more of your study time.',style:Theme.of(context).textTheme.headlineSmall?.copyWith(color:scheme.onPrimaryContainer,fontWeight:FontWeight.w800)),
+                  const SizedBox(height:8),
+                  Text(pro?'Your verified Pro benefits are available.':'Discover opportunities and study for free. Upgrade when you want more detailed tools.',style:TextStyle(color:scheme.onPrimaryContainer)),
+                  if(status?.plan!=null)...[const SizedBox(height:12),Text('Billing: ${status!.plan} · ${status.status}',style:TextStyle(color:scheme.onPrimaryContainer)),
+                  Text('${status.willCancel?'Ends':'Next billing date'}: ${_date(status.renewsOrEnds)}',style:TextStyle(color:scheme.onPrimaryContainer))],
                 ],
-              ),
-            ),
-    );
-  }
-}
-
-class _CurrentPlan extends StatelessWidget {
-  const _CurrentPlan({
-    required this.isPremium,
-    required this.until,
-    required this.status,
-    required this.renews,
-  });
-
-  final bool isPremium;
-  final String until;
-  final SubscriptionStatus status;
-  final String renews;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = isPremium ? AppColors.success : AppColors.textSecondary;
-    final String detail;
-    if (!isPremium) {
-      detail = 'You are on the free plan.';
-    } else if (status.willCancel) {
-      detail = 'Not renewing. Premium ends on $until.';
-    } else if (status.hasRunningSubscription && renews.isNotEmpty) {
-      detail = 'Renews on $renews.';
-    } else {
-      detail = until.isEmpty ? 'Premium is on.' : 'Premium until $until.';
-    }
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.5)),
-      ),
-      child: Row(
-        children: [
-          Icon(isPremium ? Icons.workspace_premium_rounded : Icons.person_outline_rounded,
-              color: color, size: 28),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(isPremium ? 'Premium' : 'Free plan',
-                    style: TextStyle(
-                        color: color, fontSize: 16, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 3),
-                Text(detail,
-                    style: const TextStyle(
-                        color: AppColors.textSecondary, fontSize: 13, height: 1.4)),
+              ))),
+              if(_entitlements.loading)const LinearProgressIndicator(),
+              if(_entitlements.error!=null)Padding(padding:const EdgeInsets.only(top:12),child:Text(_entitlements.error!)),
+              const SizedBox(height:24),
+              Text('Your plan options',style:Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height:8),
+              SegmentedButton<String>(segments:const [
+                ButtonSegment(value:'monthly',label:Text('Monthly')),
+                ButtonSegment(value:'yearly',label:Text('Yearly')),
+              ],selected:{_plan},onSelectionChanged:(v)=>setState(()=>_plan=v.first)),
+              const SizedBox(height:12),
+              Card(margin:EdgeInsets.zero,child:Padding(padding:const EdgeInsets.all(18),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                Text(product==null?'Price unavailable':product.price,style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.bold)),
+                Text(product==null?'Google Play checkout is not available in this build.':_plan=='yearly'?'Total billed once a year':'Billed every month'),
+                if(_plan=='yearly'&&_billing.yearlySavings!=null)Text('Save ${_billing.yearlySavings}% compared with 12 monthly payments.'),
+                const SizedBox(height:12),
+                Text('Automatically renews unless cancelled in Google Play. ${active?'Plan changes use your existing paid period; Google Play shows the next charge before confirmation.':''}'),
+                if(eligible&&canChange)...[const SizedBox(height:14),FilledButton(onPressed:()=>_billing.buy(_plan),child:Text(active?'Change billing plan':'Subscribe via Google Play'))],
+                if(active&&!canChange&&status?.plan!=_plan)const Text('Restore your current purchase before changing plans.'),
+                if(!_billing.enabled)const Padding(padding:EdgeInsets.only(top:8),child:Text('Payments are not enabled. You can continue using Student Free.')),
+              ]))),
+              if(_billing.busy)const LinearProgressIndicator(),
+              if(_billing.message!=null)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text(_billing.message!)),
+              const SizedBox(height:24),
+              Text('Student Free · ₹0 forever',style:Theme.of(context).textTheme.titleMedium),
+              for(final f in const ['All opportunity domains, search and bookmarks','One active learning goal, full roadmap access','Private resources, timer, notes and basic progress','Account privacy, data export and deletion'])_benefit(f),
+              if(benefits.isNotEmpty)...[
+                const Divider(height:28),
+                Text('Student Pro includes everything in Free, plus',style:Theme.of(context).textTheme.titleMedium),
+                for(final f in benefits)_benefit('${f.name}: ${f.description}',pro:true),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Feature extends StatelessWidget {
-  const _Feature(this.text, {this.muted = false});
-
-  final String text;
-  final bool muted;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 9),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.check_rounded,
-                size: 17, color: muted ? AppColors.textMuted : AppColors.success),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(text,
-                  style: TextStyle(
-                      color: muted ? AppColors.textSecondary : AppColors.textPrimary,
-                      fontSize: 14,
-                      height: 1.4)),
-            ),
-          ],
-        ),
-      );
-}
-
-class _PlanTile extends StatelessWidget {
-  const _PlanTile({
-    required this.plan,
-    required this.busy,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final Plan plan;
-  final bool busy;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          onTap: enabled ? onTap : null,
-          borderRadius: BorderRadius.circular(14),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(plan.name,
-                          style: TextStyle(
-                              color: enabled
-                                  ? AppColors.textPrimary
-                                  : AppColors.textSecondary,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 3),
-                      Text('${plan.priceLabel} ${plan.periodLabel}',
-                          style: const TextStyle(
-                              color: AppColors.textMuted, fontSize: 13)),
-                    ],
-                  ),
-                ),
-                busy
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2.2))
-                    : Icon(Icons.chevron_right_rounded,
-                        color: enabled ? AppColors.accent : AppColors.textMuted),
+              if(playBillingBuild&&_billing.available)...[
+                const SizedBox(height:16),
+                OutlinedButton.icon(onPressed:_billing.busy?null:_billing.restorePurchases,icon:const Icon(Icons.restore),label:const Text('Restore purchases')),
+                OutlinedButton.icon(onPressed:()=>_open(Uri.https('play.google.com','/store/account/subscriptions')),icon:const Icon(Icons.open_in_new),label:const Text('Manage Google Play subscription')),
               ],
-            ),
-          ),
-        ),
-      ),
-    );
+              const SizedBox(height:18),
+              const Text('Your learning data stays yours after subscription expiry. Account deletion and Google Play cancellation are separate.'),
+              for(final link in [const String.fromEnvironment('PRIVACY_POLICY_URL'),const String.fromEnvironment('SUBSCRIPTION_TERMS_URL')])
+                if(Uri.tryParse(link)?.scheme=='https') TextButton(onPressed:()=>_open(Uri.parse(link)),child:Text(link==const String.fromEnvironment('PRIVACY_POLICY_URL')?'Privacy policy':'Subscription terms')),
+              TextButton(onPressed:()=>Navigator.maybePop(context),child:const Text('Continue with Free')),
+            ],
+          )),
+        );
+      }));
   }
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice({
-    required this.icon,
-    required this.color,
-    required this.text,
-    this.actionLabel,
-    this.onAction,
-  });
-
-  final IconData icon;
-  final Color color;
-  final String text;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(icon, size: 19, color: color),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(text,
-                      style: const TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 13,
-                          height: 1.45)),
-                ),
-              ],
-            ),
-            if (actionLabel != null && onAction != null)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(onPressed: onAction, child: Text(actionLabel!)),
-              ),
-          ],
-        ),
-      );
 }

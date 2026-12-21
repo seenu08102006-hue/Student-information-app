@@ -1,0 +1,48 @@
+name: Subscription development checks
+on:
+  push:
+    branches: [feat/subscriptions]
+  pull_request:
+    branches: [feat/ai-infrastructure]
+permissions:
+  contents: read
+jobs:
+  edge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node --experimental-strip-types --test supabase/functions/tests/roadmap_test.ts supabase/functions/tests/billing_test.ts
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check supabase/functions/verify-play-purchase/index.ts supabase/functions/refresh-subscription/index.ts supabase/functions/subscription-status/index.ts supabase/functions/play-billing-notifications/index.ts supabase/functions/reconcile-subscriptions/index.ts
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.47.9"
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: Compile non-commercial test APK
+        env:
+          STUDENTSPHERE_STAGING: "true"
+        run: flutter build apk --debug --dart-define=PLAY_BILLING_ENABLED=false --dart-define=UPDATE_MANIFEST_URL=
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Subscription-development-debug
+          path: mobile_app/build/app/outputs/flutter-apk/app-debug.apk

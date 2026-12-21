@@ -27,3 +27,7 @@ The handoff reports 125 Android tests and 151 backend tests passed in the previo
 Hackathons, coding contests, research and tech news have collectors. Quizzes, internships and scholarships are empty until authorized sources are connected. Mobile background notifications are best-effort, not instant. Payments and Firebase push are not live in Supabase mode. Never store passwords or OTPs in app tables or administrative logs. Do not change the Android application ID or release signing key.
 
 Do not publish an APK until the additive database RPCs have been deployed, all tests pass, and a signed-in device walkthrough succeeds. GitHub main-branch pushes that touch mobile files trigger automatic releases; obtain owner approval first.
+
+Subscription development: see [SUBSCRIPTION_SETUP.md](SUBSCRIPTION_SETUP.md).
+Commercial checkout stays disabled until Play Console configuration, verified
+backend credentials, live lifecycle testing and owner approval.

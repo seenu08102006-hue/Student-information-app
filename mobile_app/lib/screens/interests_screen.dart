@@ -28,7 +28,7 @@ class InterestsArgs {
   final String title;
   final String subtitle;
 
-  /// How many domains may be followed. Null means no limit (Premium).
+  /// How many domains may be followed. Null means all available domains.
   final int? domainLimit;
 
   /// Signed-in students can be sent to the Premium screen; someone still
@@ -82,11 +82,8 @@ class _InterestsScreenState extends State<InterestsScreen> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
-          content: Text('Free accounts can follow up to $_limit study domains. '
+          content: Text('This server supports up to $_limit study domains. '
               'Remove one to pick another.'),
-          action: widget.args.canUpgrade
-              ? SnackBarAction(label: 'Upgrade', onPressed: () => context.push('/premium'))
-              : null,
         ));
       return;
     }
@@ -276,7 +273,7 @@ class _Counter extends StatelessWidget {
               limit == null
                   ? '$count selected · follow as many as you like'
                   : full
-                      ? '$count of $limit selected · the free plan\'s limit'
+                      ? '$count of $limit selected'
                       : '$count of $limit selected',
               style: AppText.label.copyWith(color: full ? AppColors.warningText : AppColors.purple),
             ),

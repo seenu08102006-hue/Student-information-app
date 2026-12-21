@@ -130,6 +130,9 @@ class SessionNotifier extends Notifier<SessionState> {
   /// Stores a session the client renewed on its own. Refresh tokens are
   /// single-use, so losing the new one would sign the student out.
   Future<void> storeRenewedSession(String encoded) async {
+    final current = AuthSession.decode(state.token);
+    final next = AuthSession.decode(encoded);
+    if (current == null || next == null || (current.subject != null && current.subject != next.subject)) return;
     try {
       await _storage.write(key: StoreKeys.token, value: encoded);
     } catch (_) {}
@@ -203,8 +206,11 @@ class SessionNotifier extends Notifier<SessionState> {
   }
 
   Future<void> refreshUser() async {
+    final owner = state.user?.id;
     final user = await _api.me();
-    state = state.copyWith(user: user);
+    if (owner != null && state.user?.id == owner && user.id == owner) {
+      state = state.copyWith(user: user);
+    }
   }
 
   /// Saves the profile setup (name, college and study details).

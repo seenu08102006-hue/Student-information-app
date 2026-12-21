@@ -69,7 +69,6 @@ create table if not exists public.sp_settings (
 );
 
 insert into public.sp_settings (key, value) values
-    ('free_domain_limit', '3'::jsonb),
     ('feed_max_age_days', '120'::jsonb)
 on conflict (key) do nothing;
 
@@ -109,9 +108,15 @@ returns text[] language sql stable set search_path = public, pg_temp as $$
     from public.event_domains where event_id = p_event_id
 $$;
 
+-- Compatibility hook; subscription migration extends this calculation.
+create or replace function public.sp_effective_premium_until(p public.sp_profiles)
+returns timestamptz language sql stable set search_path = public, pg_temp as $$
+    select p.premium_until
+$$;
+
 create or replace function public.sp_is_premium(p public.sp_profiles)
 returns boolean language sql stable set search_path = public, pg_temp as $$
-    select p.premium_until is not null and p.premium_until > now()
+    select coalesce(public.sp_effective_premium_until(p) > now(), false)
 $$;
 
 -- Same rules as processing/classifier.py: is_match and relevance_score.
@@ -212,9 +217,8 @@ returns jsonb language sql stable set search_path = public, pg_temp as $$
         'created_at', public.sp_iso(p.created_at),
         'role', p.role,
         'is_premium', public.sp_is_premium(p),
-        'premium_until', public.sp_iso(p.premium_until),
-        'domain_limit', case when public.sp_is_premium(p) then null
-                        else public.sp_setting_int('free_domain_limit', 3) end
+        'premium_until', public.sp_iso(public.sp_effective_premium_until(p)),
+        'domain_limit', null
     )
 $$;
 
@@ -257,7 +261,7 @@ $$;
 create or replace function public.sp_text_array(p jsonb)
 returns text[] language sql immutable set search_path = public, pg_temp as $$
     select case when p is null or jsonb_typeof(p) <> 'array' then null
-           else array(select jsonb_array_elements_text(p)) end
+           else array(select jsonb_array_elements_text(p) limit 256) end
 $$;
 
 create or replace function public.sp_profile_for_me()
@@ -298,7 +302,6 @@ returns trigger language plpgsql security definer set search_path = public, pg_t
 declare
     meta    jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
     domains text[] := public.sp_clean_keys('domain', public.sp_text_array(meta -> 'domains'));
-    lim     integer := public.sp_setting_int('free_domain_limit', 3);
     year    integer;
 begin
     begin
@@ -314,7 +317,7 @@ begin
         left(coalesce(meta ->> 'name', ''), 120),
         left(coalesce(meta ->> 'institution', ''), 200),
         year,
-        domains[1:lim],   -- new accounts start on the free plan
+        domains,
         public.sp_clean_keys('category', public.sp_text_array(meta -> 'categories')),
         left(trim(coalesce(meta ->> 'degree', '')), 80),
         left(trim(coalesce(meta ->> 'department', '')), 120),
@@ -338,7 +341,7 @@ create trigger sp_on_auth_user_created
 create or replace function public.sp_taxonomy()
 returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
     select jsonb_build_object(
-        'free_domain_limit', public.sp_setting_int('free_domain_limit', 3),
+        'free_domain_limit', null,
         'domains', coalesce((select jsonb_agg(jsonb_build_object('key', key, 'label', label) order by position)
                              from public.sp_labels where kind = 'domain'), '[]'::jsonb),
         'categories', coalesce((select jsonb_agg(jsonb_build_object('key', key, 'label', label) order by position)
@@ -356,7 +359,6 @@ returns jsonb language plpgsql security definer set search_path = public, pg_tem
 declare
     row     public.sp_profiles := public.sp_profile_for_me();
     domains text[];
-    lim     integer;
 begin
     if p ? 'name' and p ->> 'name' is not null then
         row.name := left(trim(p ->> 'name'), 120);
@@ -372,12 +374,8 @@ begin
     end if;
     if p ? 'domains' and jsonb_typeof(p -> 'domains') = 'array' then
         domains := public.sp_clean_keys('domain', public.sp_text_array(p -> 'domains'));
-        if not public.sp_is_premium(row) then
-            lim := public.sp_setting_int('free_domain_limit', 3);
-            if cardinality(domains) > lim then
-                raise exception 'Free accounts can follow up to % study domains. Upgrade to Premium to follow more.', lim
-                    using errcode = '22023';
-            end if;
+        if jsonb_array_length(p -> 'domains') > 256 then
+            raise exception 'Too many domain values.' using errcode = '22023';
         end if;
         row.domains := domains;
     end if;

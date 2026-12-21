@@ -114,7 +114,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
         title: 'Edit interests',
         subtitle: 'Your feed re-ranks immediately after you save. Nothing is deleted.',
         domainLimit: user.domainLimit,
-        canUpgrade: true,
+        canUpgrade: false,
       ),
     );
     if (picked == null) return;
@@ -268,7 +268,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
         content: const Text(
           'This removes your account, your saved items, your read history and '
           'your notification tokens from the server.\n\n'
-          'It happens immediately and cannot be undone.',
+          'It happens immediately and cannot be undone. If you have a Google Play subscription, manage or cancel it in Google Play separately; deleting this account does not stop billing.',
           style: TextStyle(height: 1.5),
         ),
         actions: [
@@ -366,7 +366,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: const Text(
-                                'PREMIUM',
+                                'PRO',
                                 style: TextStyle(
                                   color: AppColors.successText,
                                   fontSize: 10,
@@ -535,7 +535,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
             icon: user.isPremium
                 ? Icons.workspace_premium_rounded
                 : Icons.workspace_premium_outlined,
-            label: user.isPremium ? 'Premium' : 'Upgrade to Premium',
+            label: user.isPremium ? 'Student Pro' : 'Student Free · View Pro',
             trailing: user.isPremium ? 'active' : null,
             onTap: () => context.push('/premium'),
           ),

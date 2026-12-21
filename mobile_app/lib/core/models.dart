@@ -316,15 +316,15 @@ class Taxonomy {
   Taxonomy({
     required this.domains,
     required this.categories,
-    this.freeDomainLimit = 3,
+    this.freeDomainLimit,
   });
 
   final List<TaxonomyEntry> domains;
   final List<TaxonomyEntry> categories;
-  final int freeDomainLimit;
+  final int? freeDomainLimit;
 
   factory Taxonomy.fromJson(Map<String, dynamic> json) => Taxonomy(
-        freeDomainLimit: (json['free_domain_limit'] ?? 3) as int,
+        freeDomainLimit: json['free_domain_limit'] as int?,
         domains: (json['domains'] as List<dynamic>)
             .map((e) => TaxonomyEntry.fromJson(e as Map<String, dynamic>))
             .toList(),

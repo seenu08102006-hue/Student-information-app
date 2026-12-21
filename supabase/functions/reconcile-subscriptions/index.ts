@@ -1,0 +1,9 @@
+import {env} from "../_shared/billing/google_play.ts";
+import {hash} from "../_shared/billing/crypto.ts";
+import {BillingError} from "../_shared/billing/subscription_state.ts";
+import {boundary,json,refresh} from "../_shared/billing/verification.ts";
+Deno.serve(req=>boundary(req,async()=>{
+ const secret=env("PLAY_RECONCILE_SECRET"),auth=req.headers.get("Authorization")??"";
+ if(secret.length<32||auth.length>12000||await hash(auth)!==await hash("Bearer "+secret))throw new BillingError(401,"Unauthorized.");
+ return json(await refresh());
+}));

@@ -7,6 +7,7 @@ import 'core/brand.dart';
 import 'core/notifications.dart';
 import 'core/providers.dart';
 import 'router.dart';
+import 'features/subscriptions/billing_runtime.dart';
 import 'ui/theme.dart';
 
 Future<void> main() async {
@@ -26,6 +27,7 @@ Future<void> main() async {
     notificationsProvider.overrideWithValue(notifications),
   ]);
   final session = container.read(sessionProvider.notifier);
+  BillingRuntime(container).start();
 
   String? launchedFrom;
   try {
