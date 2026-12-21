@@ -42,8 +42,8 @@ class EntitlementSnapshot {
 /// Central, account-scoped, short-lived UI entitlement. Paid operations always
 /// call a server RPC which independently checks current entitlement.
 class FeatureEntitlementService extends ChangeNotifier {
-  FeatureEntitlementService(this._api, this._currentUser,{FlutterSecureStorage? storage}):_storage=storage;
-  final FlutterSecureStorage? _storage;
+  FeatureEntitlementService(this._api, this._currentUser,{this.storage});
+  final FlutterSecureStorage? storage;
   final ApiClient Function() _api;
   final String? Function() _currentUser;
   EntitlementSnapshot? _snapshot;
@@ -79,11 +79,11 @@ class FeatureEntitlementService extends ChangeNotifier {
   }
 
   Future<void> _forget(String user) async {
-    try{await _storage?.delete(key:'entitlement_cache_$user');}catch(_){}
+    try{await storage?.delete(key:'entitlement_cache_$user');}catch(_){}
   }
   Future<void> _restoreCache(String user) async {
     try{
-      final raw=await _storage?.read(key:'entitlement_cache_$user');
+      final raw=await storage?.read(key:'entitlement_cache_$user');
       if(raw==null||user!=_owner||user!=_currentUser())return;
       final next=EntitlementSnapshot(Map<String,dynamic>.from(jsonDecode(raw) as Map));
       if(next.isFresh(DateTime.now())&&(_snapshot==null||next.verifiedAt.isAfter(_snapshot!.verifiedAt))){_snapshot=next;notifyListeners();}
@@ -92,7 +92,7 @@ class FeatureEntitlementService extends ChangeNotifier {
   Future<void> _saveCache(String user,Map<String,dynamic> data) async {
     try {
       if(user!=_owner||user!=_currentUser())return;
-      await _storage?.write(key:'entitlement_cache_$user',value:jsonEncode(data));
+      await storage?.write(key:'entitlement_cache_$user',value:jsonEncode(data));
       if(user!=_currentUser())await _forget(user);
     }catch(_){}
   }
