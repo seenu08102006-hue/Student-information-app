@@ -84,5 +84,5 @@ export function plan(g:GoalInput,phases:Phase[],resources:Resource[]) {
    {title:"Summarize key concepts and test yourself",type:"assessment",duration_minutes:review,resource_ids:[]}
   ]};
  });
- return {phases,days,planned_minutes:days.reduce((a,d)=>a+d.total_minutes,0),resources:resources.filter(r=>phases.some(p=>p.resource_ids.includes(r.id))),outcome:"Work toward "+g.objective,notice:resources.length?"":"No verified resources match these preferences. You can use your own course.",scope_note:"This is a study plan, not a guarantee of mastery. Adjust the scope if the available time is insufficient."};
+ return {phases,days,planned_minutes:days.reduce((a,d)=>a+d.total_minutes,0),resources:resources.filter(r=>phases.some(p=>p.resource_ids.includes(r.id))),outcome:"Work toward "+g.objective,notice:g.resource_preference==="paid"&&!resources.some(r=>(r as Resource & {paid?:boolean}).paid===true)?"No verified paid courses match. Free alternatives may be listed; no purchase is made.":resources.length?"":"No verified resources match these preferences. You can use your own course.",scope_note:"This is a study plan, not a guarantee of mastery. Adjust the scope if the available time is insufficient."};
 }
