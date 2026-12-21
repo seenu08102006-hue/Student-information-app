@@ -30,21 +30,40 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   static const _items = [
-    NavItem(icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: 'Home'),
-    NavItem(icon: Icons.explore_outlined, activeIcon: Icons.explore_rounded, label: 'Explore'),
-    NavItem(icon: Icons.bookmark_border_rounded, activeIcon: Icons.bookmark_rounded, label: 'Saved'),
     NavItem(
-        icon: Icons.notifications_none_rounded,
-        activeIcon: Icons.notifications_rounded,
-        label: 'Notifications'),
-    NavItem(icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
+      icon: Icons.home_outlined,
+      activeIcon: Icons.home_rounded,
+      label: 'Home',
+    ),
+    NavItem(
+      icon: Icons.explore_outlined,
+      activeIcon: Icons.explore_rounded,
+      label: 'Explore',
+    ),
+    NavItem(
+      icon: Icons.bookmark_border_rounded,
+      activeIcon: Icons.bookmark_rounded,
+      label: 'Saved',
+    ),
+    NavItem(
+      icon: Icons.notifications_none_rounded,
+      activeIcon: Icons.notifications_rounded,
+      label: 'Notifications',
+    ),
+    NavItem(
+      icon: Icons.person_outline_rounded,
+      activeIcon: Icons.person_rounded,
+      label: 'Profile',
+    ),
   ];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // A tap that launched the app may already be waiting.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _handlePendingOpen();
@@ -52,14 +71,36 @@ class _AppShellState extends ConsumerState<AppShell> {
     });
   }
 
-  /// Offered once per app start, so "Later" really means later.
-  static bool _updateOffered = false;
+  final _updateGate = UpdatePromptGate();
 
-  Future<void> _offerUpdate() async {
-    if (_updateOffered) return;
-    _updateOffered = true;
-    final update = await ref.read(updateProvider.future);
-    if (update != null && mounted) await showUpdateDialog(context, update);
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _offerUpdate();
+  }
+
+  Future<void> _offerUpdate({bool force = false}) async {
+    if (!mounted || !_updateGate.begin(DateTime.now(), force: force)) return;
+    try {
+      ref.invalidate(updateProvider);
+      final update = await ref.read(updateProvider.future);
+      if (!mounted ||
+          update == null ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      if (!_updateGate.shouldOffer(update.build, force: force)) return;
+      await showUpdateDialog(context, update);
+    } catch (e) {
+      debugPrint('Update check unavailable: $e');
+    } finally {
+      _updateGate.finish();
+    }
   }
 
   /// Act on a tapped notification: open that event, or a tab for a summary.
@@ -69,7 +110,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (payload == null) return;
     ref.read(sessionProvider.notifier).consumePendingOpen();
 
-    if (payload.startsWith('event:')) {
+    if (payload == 'app-update') {
+      _offerUpdate(force: true);
+    } else if (payload.startsWith('event:')) {
       final id = int.tryParse(payload.substring('event:'.length));
       widget.navigationShell.goBranch(Tabs.home);
       if (id != null) context.push('/event/$id');
@@ -83,7 +126,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _select(int index) {
     // Tabs stay alive once built, so the Saved tab must be told to reload
     // each time it is opened or it would show what was saved at sign-in.
-    if (index == Tabs.saved && widget.navigationShell.currentIndex != Tabs.saved) {
+    if (index == Tabs.saved &&
+        widget.navigationShell.currentIndex != Tabs.saved) {
       ref.read(savedRefreshProvider.notifier).bump();
     }
     widget.navigationShell.goBranch(
@@ -94,12 +138,12 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<String?>(
-      sessionProvider.select((s) => s.pendingOpen),
-      (_, next) {
-        if (next != null) _handlePendingOpen();
-      },
-    );
+    ref.listen<String?>(sessionProvider.select((s) => s.pendingOpen), (
+      _,
+      next,
+    ) {
+      if (next != null) _handlePendingOpen();
+    });
 
     return Scaffold(
       body: widget.navigationShell,
@@ -132,7 +176,9 @@ class HomeTab extends ConsumerWidget {
   Future<void> _refresh(WidgetRef ref) async {
     await Future.wait([
       for (final section in HomeSection.values)
-        ref.refresh(homeSectionProvider(section).future).then((_) {}, onError: (_) {}),
+        ref
+            .refresh(homeSectionProvider(section).future)
+            .then((_) {}, onError: (_) {}),
     ]);
   }
 
@@ -142,7 +188,9 @@ class HomeTab extends ConsumerWidget {
     final shell = StatefulNavigationShell.maybeOf(context);
 
     void openExplore({String? category, bool focusSearch = false}) {
-      ref.read(exploreRequestProvider.notifier).open(category: category, focusSearch: focusSearch);
+      ref
+          .read(exploreRequestProvider.notifier)
+          .open(category: category, focusSearch: focusSearch);
       shell?.goBranch(Tabs.explore);
     }
 
@@ -170,13 +218,25 @@ class HomeTab extends ConsumerWidget {
               if (user != null && user.profileIncomplete)
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(AppSpace.screen, AppSpace.md, AppSpace.screen, 0),
-                    child: _CompleteProfileCard(onTap: () => context.push('/profile/edit')),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.screen,
+                      AppSpace.md,
+                      AppSpace.screen,
+                      0,
+                    ),
+                    child: _CompleteProfileCard(
+                      onTap: () => context.push('/profile/edit'),
+                    ),
                   ),
                 ),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(AppSpace.screen, AppSpace.md, AppSpace.screen, 0),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.screen,
+                    AppSpace.md,
+                    AppSpace.screen,
+                    0,
+                  ),
                   child: SearchLauncher(
                     hint: 'Find your next opportunity...',
                     onTap: () => openExplore(focusSearch: true),
@@ -226,7 +286,8 @@ class HomeTab extends ConsumerWidget {
                 onSeeAll: () => openExplore(category: 'hackathon'),
                 layout: _Layout.compact,
                 emptyTitle: 'No hackathons right now',
-                emptyMessage: 'New ones are collected every hour. Pull down to refresh.',
+                emptyMessage:
+                    'New ones are collected every hour. Pull down to refresh.',
               ),
               _sectionGap,
               _HomeSectionView(
@@ -236,7 +297,8 @@ class HomeTab extends ConsumerWidget {
                 layout: _Layout.compact,
                 emptyIcon: Icons.work_outline_rounded,
                 emptyTitle: 'No internships yet',
-                emptyMessage: 'Internship sources are not connected yet. When they are, '
+                emptyMessage:
+                    'Internship sources are not connected yet. When they are, '
                     'matching roles will appear here automatically.',
               ),
               _sectionGap,
@@ -259,12 +321,20 @@ class HomeTab extends ConsumerWidget {
               ),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(AppSpace.xxl, AppSpace.xl, AppSpace.xxl, AppSpace.xxl),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.xxl,
+                    AppSpace.xl,
+                    AppSpace.xxl,
+                    AppSpace.xxl,
+                  ),
                   child: Text(
                     'Collected automatically from public sources. Always confirm dates, '
                     "eligibility and fees on the organiser's page.",
                     textAlign: TextAlign.center,
-                    style: AppText.caption.copyWith(color: AppColors.textMuted, height: 1.5),
+                    style: AppText.caption.copyWith(
+                      color: AppColors.textMuted,
+                      height: 1.5,
+                    ),
                   ),
                 ),
               ),
@@ -299,19 +369,35 @@ class _CompleteProfileCard extends StatelessWidget {
               Container(
                 width: 40,
                 height: 40,
-                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                child: const Icon(Icons.school_rounded, color: AppColors.purple, size: 21),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.school_rounded,
+                  color: AppColors.purple,
+                  size: 21,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Complete your profile',
-                        style: AppText.label.copyWith(color: AppColors.navy, fontSize: 14)),
+                    Text(
+                      'Complete your profile',
+                      style: AppText.label.copyWith(
+                        color: AppColors.navy,
+                        fontSize: 14,
+                      ),
+                    ),
                     const SizedBox(height: 2),
-                    Text('Add your degree, year and skills. It takes a minute.',
-                        style: AppText.caption.copyWith(color: AppColors.textSecondary)),
+                    Text(
+                      'Add your degree, year and skills. It takes a minute.',
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -325,7 +411,11 @@ class _CompleteProfileCard extends StatelessWidget {
 }
 
 class _Header extends ConsumerWidget {
-  const _Header({required this.user, required this.onNotifications, required this.onProfile});
+  const _Header({
+    required this.user,
+    required this.onNotifications,
+    required this.onProfile,
+  });
 
   final User? user;
   final VoidCallback onNotifications;
@@ -334,17 +424,25 @@ class _Header extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final name = user?.displayName.split(RegExp(r'\s+')).first ?? '';
-    final recommended = ref.watch(homeSectionProvider(HomeSection.recommended)).value;
+    final recommended = ref
+        .watch(homeSectionProvider(HomeSection.recommended))
+        .value;
     final first = recommended?.items.firstOrNull;
-    final matched = user != null && first != null && matchesStudent(first, user!);
+    final matched =
+        user != null && first != null && matchesStudent(first, user!);
     final summary = recommended == null
         ? 'Your personalised opportunity feed'
         : matched
-            ? '${recommended.total} opportunit${recommended.total == 1 ? 'y matches' : 'ies match'} your interests'
-            : 'Here is what is new across all domains';
+        ? '${recommended.total} opportunit${recommended.total == 1 ? 'y matches' : 'ies match'} your interests'
+        : 'Here is what is new across all domains';
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.screen, AppSpace.sm, AppSpace.md, 0),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.screen,
+        AppSpace.sm,
+        AppSpace.md,
+        0,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -372,7 +470,9 @@ class _Header extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpace.lg),
           Text(
-            name.isEmpty ? greetingFor(DateTime.now()) : '${greetingFor(DateTime.now())}, $name',
+            name.isEmpty
+                ? greetingFor(DateTime.now())
+                : '${greetingFor(DateTime.now())}, $name',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: AppText.headline.copyWith(fontSize: 24),
@@ -380,7 +480,11 @@ class _Header extends ConsumerWidget {
           const SizedBox(height: 4),
           AnimatedSwitcher(
             duration: AppMotion.normal,
-            child: Text(summary, key: ValueKey(summary), style: AppText.bodySecondary),
+            child: Text(
+              summary,
+              key: ValueKey(summary),
+              style: AppText.bodySecondary,
+            ),
           ),
         ],
       ),
@@ -433,36 +537,52 @@ class _HomeSectionView extends ConsumerWidget {
     final compactHeight = textScale <= 1 ? 184.0 : 84 + 80 * textScale;
 
     Widget padded(Widget child) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpace.screen),
-          child: child,
-        );
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.screen),
+      child: child,
+    );
 
     final body = async.when(
       skipLoadingOnRefresh: true,
       loading: () => switch (layout) {
         _Layout.feature => LoadingSkeleton.cards(height: featureHeight),
-        _Layout.compact => LoadingSkeleton.cards(width: 232, height: compactHeight),
+        _Layout.compact => LoadingSkeleton.cards(
+          width: 232,
+          height: compactHeight,
+        ),
         _ => const LoadingSkeleton.rows(count: 2),
       },
-      error: (error, _) => padded(EmptyState(
-        compact: true,
-        icon: Icons.cloud_off_rounded,
-        title: 'Could not load this section',
-        message: error is ApiException ? error.message : 'Check your connection.',
-        actionLabel: 'Try again',
-        onAction: () => ref.invalidate(provider),
-      )),
+      error: (error, _) => padded(
+        EmptyState(
+          compact: true,
+          icon: Icons.cloud_off_rounded,
+          title: 'Could not load this section',
+          message: error is ApiException
+              ? error.message
+              : 'Check your connection.',
+          actionLabel: 'Try again',
+          onAction: () => ref.invalidate(provider),
+        ),
+      ),
       data: (page) {
         if (page.items.isEmpty) {
-          return padded(EmptyState(
-            compact: true,
-            icon: emptyIcon,
-            title: emptyTitle,
-            message: emptyMessage,
-          ));
+          return padded(
+            EmptyState(
+              compact: true,
+              icon: emptyIcon,
+              title: emptyTitle,
+              message: emptyMessage,
+            ),
+          );
         }
-        return _content(context, ref, page.items, user, overrides,
-            featureHeight: featureHeight, compactHeight: compactHeight);
+        return _content(
+          context,
+          ref,
+          page.items,
+          user,
+          overrides,
+          featureHeight: featureHeight,
+          compactHeight: compactHeight,
+        );
       },
     );
 
@@ -481,15 +601,24 @@ class _HomeSectionView extends ConsumerWidget {
     );
   }
 
-  Widget _content(BuildContext context, WidgetRef ref, List<Event> items, User? user,
-      Map<int, bool> overrides, {required double featureHeight, required double compactHeight}) {
+  Widget _content(
+    BuildContext context,
+    WidgetRef ref,
+    List<Event> items,
+    User? user,
+    Map<int, bool> overrides, {
+    required double featureHeight,
+    required double compactHeight,
+  }) {
     bool saved(Event e) => overrides[e.id] ?? e.bookmarked;
     String? why(Event e) => user == null ? null : reasonLine(e, user);
 
     Future<void> open(Event e) async {
       final updated = await context.push<Event>('/event/${e.id}', extra: e);
       if (updated != null) {
-        ref.read(savedOverridesProvider.notifier).record(updated.id, updated.bookmarked);
+        ref
+            .read(savedOverridesProvider.notifier)
+            .record(updated.id, updated.bookmarked);
       }
     }
 
@@ -500,60 +629,70 @@ class _HomeSectionView extends ConsumerWidget {
         if (error.isAuthError) {
           ref.read(sessionProvider.notifier).signOut();
         } else if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(error.message)));
         }
       }
     }
 
     Widget carousel(double height, Widget Function(Event) card) => SizedBox(
-          height: height + 16,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            padding: const EdgeInsets.fromLTRB(AppSpace.screen, 2, AppSpace.screen, 14),
-            itemCount: items.length,
-            separatorBuilder: (_, _) => const SizedBox(width: AppSpace.sm),
-            itemBuilder: (_, i) => card(items[i]),
-          ),
-        );
+      height: height + 16,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.screen,
+          2,
+          AppSpace.screen,
+          14,
+        ),
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: AppSpace.sm),
+        itemBuilder: (_, i) => card(items[i]),
+      ),
+    );
 
     Widget column(Widget Function(Event) row) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpace.screen),
-          child: Column(
-            children: [
-              for (var i = 0; i < items.length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                row(items[i]),
-              ],
-            ],
-          ),
-        );
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.screen),
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            row(items[i]),
+          ],
+        ],
+      ),
+    );
 
     return switch (layout) {
       _Layout.feature => carousel(
-          featureHeight,
-          (e) => FeatureCard(
-            event: e,
-            height: featureHeight,
-            saved: saved(e),
-            reason: why(e),
-            onTap: () => open(e),
-            onToggleSave: () => toggle(e),
-          ),
+        featureHeight,
+        (e) => FeatureCard(
+          event: e,
+          height: featureHeight,
+          saved: saved(e),
+          reason: why(e),
+          onTap: () => open(e),
+          onToggleSave: () => toggle(e),
         ),
+      ),
       _Layout.compact => carousel(
-          compactHeight,
-          (e) => CompactOpportunityCard(
-            event: e,
-            height: compactHeight,
-            saved: saved(e),
-            onTap: () => open(e),
-            onToggleSave: () => toggle(e),
-          ),
+        compactHeight,
+        (e) => CompactOpportunityCard(
+          event: e,
+          height: compactHeight,
+          saved: saved(e),
+          onTap: () => open(e),
+          onToggleSave: () => toggle(e),
         ),
-      _Layout.deadlines => column((e) => DeadlineRow(event: e, reason: why(e), onTap: () => open(e))),
+      ),
+      _Layout.deadlines => column(
+        (e) => DeadlineRow(event: e, reason: why(e), onTap: () => open(e)),
+      ),
       _Layout.news => column((e) => NewsCard(event: e, onTap: () => open(e))),
-      _Layout.research => column((e) => ResearchCard(event: e, onTap: () => open(e))),
+      _Layout.research => column(
+        (e) => ResearchCard(event: e, onTap: () => open(e)),
+      ),
     };
   }
 }

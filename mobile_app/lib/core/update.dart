@@ -17,7 +17,8 @@ import 'brand.dart';
 /// check off).
 const updateManifestUrl = String.fromEnvironment(
   'UPDATE_MANIFEST_URL',
-  defaultValue: 'https://github.com/seenu08102006-hue/Student-information-app'
+  defaultValue:
+      'https://github.com/seenu08102006-hue/Student-information-app'
       '/releases/latest/download/version.json',
 );
 
@@ -39,8 +40,8 @@ class AppUpdate {
 }
 
 /// Reads a manifest and returns the update it offers, or null when it is not
-/// newer than [installedBuild] or does not make sense. Only an https link is
-/// accepted, so a bad manifest can never point the phone at something else.
+/// newer than [installedBuild] or does not make sense. The download must be
+/// an APK from this project's GitHub release, matching the advertised build.
 AppUpdate? parseUpdateManifest(Object? data, int installedBuild) {
   if (data is String) {
     try {
@@ -54,8 +55,22 @@ AppUpdate? parseUpdateManifest(Object? data, int installedBuild) {
   final version = data['version'];
   final apk = Uri.tryParse('${data['apk'] ?? ''}');
   if (build is! int || version is! String || version.isEmpty) return null;
-  if (apk == null || apk.scheme != 'https' || apk.host.isEmpty) return null;
-  if (build <= installedBuild) return null;
+  if (build <= installedBuild || installedBuild <= 0) return null;
+  if (apk == null ||
+      apk.scheme != 'https' ||
+      apk.host != 'github.com' ||
+      apk.userInfo.isNotEmpty ||
+      apk.port != 443 ||
+      apk.hasQuery ||
+      apk.hasFragment) {
+    return null;
+  }
+  final expected =
+      '/seenu08102006-hue/Student-information-app/releases/download/app-build-$build/';
+  if (apk.path != '${expected}StudentSphere.apk' &&
+      apk.path != '${expected}StudentPulse.apk') {
+    return null;
+  }
   final notes = data['notes'];
   return AppUpdate(
     version: version,
@@ -72,19 +87,54 @@ Future<AppUpdate?> checkForUpdate({
   Dio? dio,
   String url = updateManifestUrl,
 }) async {
-  if (url.isEmpty) return null;
-  final client = dio ??
-      Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 10),
-        responseType: ResponseType.plain,
-      ));
+  if (url.isEmpty || installedBuild <= 0) return null;
+  final client =
+      dio ??
+      Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 10),
+          responseType: ResponseType.plain,
+        ),
+      );
   try {
-    final response = await client.get<Object?>(url);
+    final response = await client.get<Object?>(
+      url,
+      options: Options(headers: {'Cache-Control': 'no-cache'}),
+    );
     return parseUpdateManifest(response.data, installedBuild);
   } catch (_) {
     return null;
+  } finally {
+    if (dio == null) client.close(force: true);
   }
+}
+
+/// In-memory policy for foreground checks. Recheck after a pause, but show
+/// each build at most once per session unless the student explicitly asks.
+class UpdatePromptGate {
+  UpdatePromptGate({this.interval = const Duration(minutes: 5)});
+  final Duration interval;
+  DateTime? _lastCheck;
+  int? _offeredBuild;
+  bool _checking = false;
+
+  bool begin(DateTime now, {bool force = false}) {
+    if (_checking) return false;
+    final last = _lastCheck;
+    if (!force && last != null && now.difference(last) < interval) return false;
+    _lastCheck = now;
+    _checking = true;
+    return true;
+  }
+
+  bool shouldOffer(int build, {bool force = false}) {
+    if (!force && _offeredBuild == build) return false;
+    _offeredBuild = build;
+    return true;
+  }
+
+  void finish() => _checking = false;
 }
 
 /// The installed build number (Android versionCode).
@@ -93,8 +143,8 @@ final installedBuildProvider = FutureProvider<int>((ref) async {
   return int.tryParse(info.buildNumber) ?? 0;
 });
 
-/// The update on offer, if any. Checked once per app start; Profile ->
-/// "Check for updates" refreshes it.
+/// The update on offer, if any. Automatic foreground checks and Profile
+/// invalidate this provider before asking the release manifest.
 final updateProvider = FutureProvider<AppUpdate?>((ref) async {
   final installed = await ref.watch(installedBuildProvider.future);
   return checkForUpdate(installedBuild: installed);

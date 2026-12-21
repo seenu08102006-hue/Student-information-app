@@ -83,7 +83,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     final update = await ref.read(updateProvider.future);
     if (!mounted) return;
     if (update == null) {
-      _toast('You have the latest version.');
+      _toast('No newer update found. If offline, try again later.');
     } else {
       await showUpdateDialog(context, update);
     }
