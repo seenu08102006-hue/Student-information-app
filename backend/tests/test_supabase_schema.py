@@ -346,3 +346,35 @@ def test_new_for_me_cursor(conn):
     assert new["cursor"] > start["cursor"] and new["reminder"] is None
     again = _as(conn, user, "select public.sp_new_for_me(%s, 5)", (new["cursor"],))
     assert again["count"] == 0
+
+
+def test_filtered_discovery_composes_mode_date_category_and_domain(conn):
+    user = _signup(conn, "discover@example.com")
+    match = _event(conn, "Match", "hackathon", ["ai"], days_old=2)
+    _event(conn, "Old", "hackathon", ["ai"], days_old=30)
+    wrong_mode = _event(conn, "Offline", "hackathon", ["ai"], days_old=2)
+    conn.execute("update public.events set mode='offline' where id=%s", (wrong_mode,))
+    _event(conn, "Wrong domain", "hackathon", ["law"], days_old=2)
+    _event(conn, "News", "news", ["ai"], days_old=2)
+    now = datetime.now(timezone.utc)
+    result = _as(conn, user, "select public.sp_events_filtered(p_category => 'hackathon', p_domain => 'ai', p_mode => 'online', p_from => %s, p_to => %s)", (now - timedelta(days=7), now))
+    assert [e["id"] for e in result["items"]] == [match]
+    assert result["total"] == 1
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, None, "select public.sp_events_filtered()")
+
+
+def test_filtered_saved_is_private_and_paginated(conn):
+    user = _signup(conn, "saved-filter@example.com")
+    other = _signup(conn, "other-filter@example.com")
+    hack = _event(conn, "Hack", "hackathon", ["ai"])
+    news = _event(conn, "News", "news", ["ai"])
+    for event_id in (hack, news):
+        _as(conn, user, "select public.sp_save(%s)", (event_id,))
+    _as(conn, other, "select public.sp_save(%s)", (news,))
+    result = _as(conn, user, "select public.sp_saved_filtered(p_category => 'hackathon')")
+    assert [e["id"] for e in result["items"]] == [hack]
+    assert result["total"] == 1
+    assert _as(conn, other, "select public.sp_saved_filtered(p_category => 'hackathon')")["items"] == []
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, None, "select public.sp_saved_filtered()")

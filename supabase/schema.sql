@@ -506,6 +506,56 @@ begin
 end
 $$;
 
+-- New RPC name intentionally preserves the installed APK contract. Date bounds are publication/detection time, [from, to).
+create or replace function public.sp_events_filtered(
+    p_q text default null, p_category text default null, p_domain text default null,
+    p_page integer default 1, p_page_size integer default 20,
+    p_mode text default null, p_from timestamptz default null, p_to timestamptz default null)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+    me     uuid := public.sp_uid();
+    page   integer := greatest(coalesce(p_page, 1), 1);
+    size   integer := least(greatest(coalesce(p_page_size, 20), 1), 50);
+    q      text := nullif(trim(left(coalesce(p_q, ''), 120)), '');
+    pat    text;
+    result jsonb;
+begin
+    if q is not null then
+        -- Escape LIKE wildcards: a search is text, not a pattern.
+        pat := '%' || replace(replace(replace(q, '\', '\\'), '%', '\%'), '_', '\_') || '%';
+    end if;
+    with matching as (
+        select e, coalesce(e.published_at, e.first_seen_at) as sort_time
+        from public.sp_recent_events() e
+        where (p_category is null or p_category = '' or e.category = p_category)
+          and (p_domain is null or p_domain = '' or exists (
+                select 1 from public.event_domains d where d.event_id = e.id and d.domain = p_domain))
+          and (p_mode is null or p_mode = '' or lower(trim(e.mode)) = p_mode)
+          and (p_from is null or coalesce(e.published_at, e.first_seen_at) >= p_from)
+          and (p_to is null or coalesce(e.published_at, e.first_seen_at) < p_to)
+          and (pat is null or e.title ilike pat or e.summary ilike pat or e.organizer ilike pat)
+    ),
+    numbered as (
+        select m.*, row_number() over (order by m.sort_time desc, (m.e).id desc) as rn,
+               count(*) over () as total
+        from matching m
+    )
+    select jsonb_build_object(
+        'items', coalesce(jsonb_agg(
+            public.sp_event_json(n.e,
+                exists (select 1 from public.sp_saved s where s.user_id = me and s.event_id = (n.e).id),
+                null)
+            order by n.rn) filter (where n.rn > (page - 1) * size and n.rn <= page * size), '[]'::jsonb),
+        'page', page,
+        'page_size', size,
+        'total', coalesce(max(n.total), 0),
+        'has_more', coalesce(max(n.total), 0) > page * size
+    ) into result
+    from numbered n;
+    return result;
+end
+$$;
+
 create or replace function public.sp_calendar(
     p_days integer default 60, p_page integer default 1, p_page_size integer default 50)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -593,6 +643,33 @@ begin
                count(*) over () as total
         from public.sp_saved s join public.events e on e.id = s.event_id
         where s.user_id = me
+    )
+    select jsonb_build_object(
+        'items', coalesce(jsonb_agg(public.sp_event_json(n.e, true, null) order by n.rn)
+                          filter (where n.rn > (page - 1) * size and n.rn <= page * size), '[]'::jsonb),
+        'page', page,
+        'page_size', size,
+        'total', coalesce(max(n.total), 0),
+        'has_more', coalesce(max(n.total), 0) > page * size
+    ) into result
+    from numbered n;
+    return result;
+end
+$$;
+
+create or replace function public.sp_saved_filtered(p_page integer default 1, p_page_size integer default 20, p_category text default null)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+    me     uuid := public.sp_uid();
+    page   integer := greatest(coalesce(p_page, 1), 1);
+    size   integer := least(greatest(coalesce(p_page_size, 20), 1), 50);
+    result jsonb;
+begin
+    with numbered as (
+        select e, row_number() over (order by s.created_at desc, s.event_id desc) as rn,
+               count(*) over () as total
+        from public.sp_saved s join public.events e on e.id = s.event_id
+        where s.user_id = me and (p_category is null or p_category = e.category)
     )
     select jsonb_build_object(
         'items', coalesce(jsonb_agg(public.sp_event_json(n.e, true, null) order by n.rn)
@@ -729,11 +806,13 @@ grant execute on function
     public.sp_update_profile(jsonb),
     public.sp_feed(text, integer, integer),
     public.sp_events(text, text, text, integer, integer),
+    public.sp_events_filtered(text, text, text, integer, integer, text, timestamptz, timestamptz),
     public.sp_calendar(integer, integer, integer),
     public.sp_event(integer),
     public.sp_save(integer),
     public.sp_unsave(integer),
     public.sp_saved_list(integer, integer),
+    public.sp_saved_filtered(integer, integer, text),
     public.sp_mark_seen(integer),
     public.sp_new_for_me(integer, integer),
     public.sp_delete_me()
