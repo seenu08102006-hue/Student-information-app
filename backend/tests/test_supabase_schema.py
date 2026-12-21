@@ -703,3 +703,115 @@ def test_notification_deduplication_and_retry(conn):
     assert conn.execute("select public.sp_billing_notification_claim(%s)",(ident,)).fetchone()[0]=="done"
     with pytest.raises(errors.InsufficientPrivilege):
         _as(conn,None,"select public.sp_billing_notification_claim(%s)",(ident,))
+
+# Personal AI v2 uses service-only reservations + JWT-bound management.
+@pytest.fixture
+def ai_students(conn):
+    a,b=_signup(conn,"ai-v2-a@example.invalid"),_signup(conn,"ai-v2-b@example.invalid")
+    assert not _as(conn,a,"select sp_assistant_manage('settings')")["enabled"]
+    conn.execute("""update sp_settings set value=case key when 'assistant_v2_enabled' then 'true'::jsonb
+        when 'assistant_v2_development' then 'true'::jsonb else '"mock"'::jsonb end
+        where key in ('assistant_v2_enabled','assistant_v2_development','assistant_v2_provider')""")
+    conn.execute("insert into sp_assistant_test_users values(%s),(%s)",(a,b))
+    conn.execute("update sp_feature_config set enabled=true where feature in ('ai_assistant','ai_quiz_generation','ai_goal_generation','ai_opportunity_matching')")
+    def manage(user,action,data=None):
+        return _as(conn,user,"select sp_assistant_manage(%s,%s::jsonb)",(action,json.dumps(data or {})))
+    settings={"provider":"mock","adult_confirmed":True,"personalization":True,"history":True,"memory":True}
+    manage(a,"privacy",settings);manage(b,"privacy",settings)
+    try:
+        yield a,b,manage,settings
+    finally:
+        conn.execute("update sp_feature_config set enabled=false where left(feature,3)='ai_'")
+        conn.execute("""update sp_settings set value=case when key='assistant_v2_provider' then '"openai"'::jsonb else 'false'::jsonb end
+            where key in ('assistant_v2_enabled','assistant_v2_development','assistant_v2_provider')""")
+
+def _ai_reserve(conn,user,thread,key,feature="ai_assistant",fp="a"*64,cost=0,daily=0,monthly=0):
+    return conn.execute("select sp_assistant_reserve(%s,%s,%s,%s,%s,'mock','mock-v2',%s,%s,%s)",(user,key,thread,feature,fp,cost,daily,monthly)).fetchone()[0]
+
+def _ai_finish(conn,user,key,question="Explain Python",response=None,quiz=None,roadmap=None,success=True):
+    return conn.execute("select sp_assistant_finish(%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,12,20)",
+     (user,key,success,question,json.dumps(response or {"text":"A private answer","references":[]}),json.dumps(quiz) if quiz else None,json.dumps(roadmap) if roadmap else None)).fetchone()[0]
+
+def test_personal_ai_owner_quota_and_idempotency(conn,ai_students):
+    a,b,manage,_=ai_students
+    thread=manage(a,"create")["id"]
+    key=str(uuid.uuid4())
+    assert _ai_reserve(conn,a,thread,key)["status"]=="reserved"
+    assert _ai_reserve(conn,a,thread,key)["status"]=="pending"
+    assert _ai_reserve(conn,a,thread,key,fp="b"*64)["status"]=="conflict"
+    assert _ai_reserve(conn,b,thread,key)["status"]=="unknown_thread"
+    assert manage(a,"settings")["features"]
+    assert next(f for f in _as(conn,a,"select sp_billing_status()")["features"] if f["id"]=="ai_assistant")["remaining"]==4
+    assert _ai_finish(conn,a,key)["status"]=="success"
+    assert _ai_reserve(conn,a,thread,key)["response"]["text"]=="A private answer"
+    assert len(manage(a,"messages",{"thread_id":thread})["items"])==2
+    assert manage(b,"list")["items"]==[]
+    for action in ("messages","delete","rename","save","grade"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            manage(b,action,{"thread_id":thread})
+    for query in ("select count(*) from sp_assistant_messages","select count(*) from sp_assistant_requests","select sp_assistant_context(auth.uid(),gen_random_uuid(),'q','English','beginner')"):
+        with pytest.raises(errors.InsufficientPrivilege): _as(conn,a,query)
+    with pytest.raises(errors.InsufficientPrivilege): _as(conn,None,"select sp_assistant_manage('list')")
+    manage(a,"delete",{"thread_id":thread})
+    assert manage(a,"list")["items"]==[]
+    assert next(f for f in manage(a,"settings")["features"] if f["id"]=="ai_assistant")["remaining"]==4
+    conn.execute("update sp_feature_usage set used=5 where user_id=%s and feature='ai_assistant'",(a,))
+    thread=manage(a,"create")["id"]
+    assert _ai_reserve(conn,a,thread,str(uuid.uuid4()))["status"]=="quota"
+    conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
+    assert next(f for f in manage(a,"settings")["features"] if f["id"]=="ai_assistant")["remaining"]==25
+    assert _ai_reserve(conn,a,thread,str(uuid.uuid4()))["status"]=="reserved"
+
+def test_personal_ai_consent_and_memory(conn,ai_students):
+    a,b,manage,settings=ai_students
+    manage(a,"memory_set",{"kind":"language","value":"Telugu"})
+    assert manage(a,"settings")["memories"]==[{"kind":"language","value":"Telugu"}]
+    assert manage(b,"settings")["memories"]==[]
+    thread=manage(a,"create")["id"];key=str(uuid.uuid4())
+    assert _ai_reserve(conn,a,thread,key)["status"]=="reserved"
+    manage(a,"privacy",{**settings,"provider":None,"memory":False})
+    assert _ai_finish(conn,a,key)["status"]=="canceled"
+    assert manage(a,"settings")["memories"]==[]
+    assert _ai_reserve(conn,a,thread,str(uuid.uuid4()))["status"]=="consent_required"
+    manage(a,"privacy",{**settings,"history":False})
+    thread=manage(a,"create")["id"];key=str(uuid.uuid4())
+    assert _ai_reserve(conn,a,thread,key)["status"]=="reserved"
+    assert _ai_finish(conn,a,key)["status"]=="success"
+    assert manage(a,"messages",{"thread_id":thread})["items"]==[]
+    assert _ai_reserve(conn,a,thread,str(uuid.uuid4()),"ai_quiz_generation")["status"]=="history_required"
+
+def test_personal_ai_context_and_quiz_grade(conn,ai_students):
+    a,b,manage,_=ai_students
+    gid=_create_goal(conn,a)["id"]
+    # Day 1 is valid even for future or out-of-order schedules.
+    with pytest.raises(errors.InsufficientPrivilege):
+        manage(b,"create",{"goal_id":gid,"day":1})
+    thread=manage(a,"create",{"goal_id":gid,"day":1,"task":0})["id"]
+    key=str(uuid.uuid4())
+    assert _ai_reserve(conn,a,thread,key,"ai_quiz_generation")["status"]=="reserved"
+    ctx=conn.execute("select sp_assistant_context(%s,%s,'Python','English','beginner')",(a,key)).fetchone()[0]
+    assert ctx["context"]["goal"]["selected_day"]==1
+    assert "email" not in ctx["context"] and "days" not in ctx["context"]["goal"]
+    questions=[{"question":f"Q{i}","choices":["A","B","C","D"],"correct":1,"explanation":"B"} for i in range(2)]
+    public=[{"question":q["question"],"choices":q["choices"]} for q in questions]
+    assert _ai_finish(conn,a,key,response={"text":"Quiz","quiz_id":key,"questions":public},quiz=questions)["status"]=="success"
+    assert "correct" not in json.dumps(manage(a,"messages",{"thread_id":thread}))
+    grade=manage(a,"grade",{"thread_id":thread,"quiz_id":key,"answers":[1,0]})
+    assert grade["score"]==1 and grade["total"]==2
+    assert manage(a,"grade",{"thread_id":thread,"quiz_id":key,"answers":[1,1]})==grade
+    _as(conn,a,"select sp_goal_delete(%s)",(gid,))
+    assert manage(a,"list")["items"]==[]
+    assert conn.execute("select count(*) from sp_assistant_quizzes where id=%s",(key,)).fetchone()[0]==0
+
+def test_personal_ai_budget_and_account_deletion(conn,ai_students):
+    a,b,manage,_=ai_students
+    thread=manage(a,"create")["id"]
+    assert _ai_reserve(conn,a,thread,str(uuid.uuid4()),cost=10001,daily=10000,monthly=100000)["status"]=="budget"
+    key=str(uuid.uuid4())
+    assert _ai_reserve(conn,a,thread,key)["status"]=="reserved"
+    assert _ai_reserve(conn,a,thread,str(uuid.uuid4()))["status"]=="busy"
+    manage(a,"cancel",{"thread_id":thread,"request_key":key})
+    assert _ai_finish(conn,a,key)["status"]=="canceled"
+    conn.execute("delete from auth.users where id=%s",(a,))
+    for table in ("sp_assistant_threads","sp_assistant_requests","sp_assistant_privacy","sp_assistant_memory"):
+        assert conn.execute(f"select count(*) from {table} where user_id=%s",(a,)).fetchone()[0]==0
