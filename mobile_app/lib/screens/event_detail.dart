@@ -88,14 +88,16 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
           .invokeMethod<void>('share', text);
     } on PlatformException {
       await Clipboard.setData(ClipboardData(text: text));
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Link copied')));
+      }
     } on MissingPluginException {
       await Clipboard.setData(ClipboardData(text: text));
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Link copied')));
+      }
     }
   }
 

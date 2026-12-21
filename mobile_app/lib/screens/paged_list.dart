@@ -274,13 +274,14 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
           }
           final itemIndex = index - (_error != null ? 1 : 0);
           if (itemIndex >= _items.length) {
-            if (_pageFailed)
+            if (_pageFailed) {
               return Center(
                 child: TextButton(
                   onPressed: _loadMore,
                   child: const Text('Retry loading more'),
                 ),
               );
+            }
             return const Padding(
               padding: EdgeInsets.symmetric(vertical: 26),
               child: Center(

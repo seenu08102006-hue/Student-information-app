@@ -282,8 +282,9 @@ class ApiClient {
     if (status == 429 && friendly == null) {
       message = 'Too many attempts. Wait a minute and try again.';
     }
-    if (message == null || message.isEmpty)
+    if (message == null || message.isEmpty) {
       message = 'Request failed ($status).';
+    }
     // PostgREST answers a missing/expired login with 401, or with 42501
     // ("Please sign in again.") from the database.
     final authProblem = status == 401 || code == '42501' || code == 'PGRST301';
@@ -607,7 +608,7 @@ class ApiClient {
     await _rpc(category == null ? 'sp_saved_list' : 'sp_saved_filtered', {
       'p_page': page,
       'p_page_size': pageSize,
-      if (category != null) 'p_category': category,
+      'p_category': ?category,
     }),
   );
 
