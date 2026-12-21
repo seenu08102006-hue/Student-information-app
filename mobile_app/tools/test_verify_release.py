@@ -12,6 +12,22 @@ class ReleaseGuardTests(unittest.TestCase):
     def test_valid_upgrade(self):
         self.check()
 
+    def test_new_sdk_scheme_label(self):
+        self.check(cert=f'V2 Signer: certificate SHA-256 digest: {CERT_SHA256}\n')
+
+    def test_new_sdk_multiple_schemes_same_certificate(self):
+        self.check(cert=''.join(f'{scheme} Signer: certificate SHA-256 digest: {CERT_SHA256}\n' for scheme in ('V2', 'V3.0')))
+
+    def test_new_sdk_different_scheme_certificate(self):
+        cert = f'V2 Signer: certificate SHA-256 digest: {CERT_SHA256}\nV3.0 Signer: certificate SHA-256 digest: {"0" * 64}\n'
+        with self.assertRaises(ValueError):
+            self.check(cert=cert)
+
+    def test_new_sdk_extra_signer_same_scheme(self):
+        cert = ''.join(f'V2 Signer #{n}: certificate SHA-256 digest: {CERT_SHA256}\n' for n in (1, 2))
+        with self.assertRaises(ValueError):
+            self.check(cert=cert)
+
     def test_wrong_certificate(self):
         with self.assertRaises(ValueError):
             self.check(cert=CERT.replace(CERT_SHA256, '0' * 64))

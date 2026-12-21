@@ -12,12 +12,23 @@ MIN_PREVIOUS_BUILD = 120
 
 
 def validate(cert_output, badging, previous, build, version):
-    certificates = re.findall(
-        r'^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$',
-        cert_output, re.MULTILINE,
-    )
-    if [c.lower() for c in certificates] != [CERT_SHA256]:
-        raise ValueError('Unexpected signing certificate(s); restore the original production key.')
+    # Build Tools 37+ reports the signing scheme in the label. Older
+    # versions report a numbered signer without a scheme. Require every
+    # reported signer to have our pinned certificate, without allowing
+    # multiple signers for the same scheme.
+    signer_lines = [line.strip() for line in cert_output.splitlines()
+                    if 'Signer' in line and 'certificate SHA-256 digest:' in line]
+    schemes = set()
+    for line in signer_lines:
+        match = re.fullmatch(
+            r'(?:Signer #\d+|(V\d+(?:\.\d+)?) Signer(?: #\d+)?:) '
+            r'certificate SHA-256 digest:\s*([0-9a-fA-F]{64})', line,
+        )
+        if not match or match[2].lower() != CERT_SHA256 or match[1] in schemes:
+            raise ValueError(f'Unexpected signing certificate(s): {signer_lines}')
+        schemes.add(match[1])
+    if not schemes or (None in schemes and len(schemes) != 1):
+        raise ValueError(f'Missing or ambiguous signing certificate(s): {signer_lines}')
     package_line = next((line for line in badging.splitlines() if line.startswith('package: ')), '')
     fields = dict(re.findall(r"\b(name|versionCode|versionName)='([^']*)'", package_line))
     if fields.get('name') != PACKAGE:
