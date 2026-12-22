@@ -81,12 +81,14 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
   }
 
   Future<void> _checkForUpdates() async {
-    ref.invalidate(updateProvider);
-    final update = await ref.read(updateProvider.future);
+    final installed = await ref.read(installedBuildProvider.future);
+    final check = await checkUpdateStatus(installedBuild: installed);
     if (!mounted) return;
+    final update = check.update;
     if (update == null) {
-      _toast('No newer update found. If offline, try again later.');
+      _toast(check.message ?? 'No newer update found.');
     } else {
+      ref.invalidate(updateProvider);
       await showUpdateDialog(context, update);
     }
   }

@@ -39,23 +39,53 @@ class AppUpdate {
   String get label => '$appName $version (build $build)';
 }
 
-/// Reads a manifest and returns the update it offers, or null when it is not
-/// newer than [installedBuild] or does not make sense. The download must be
-/// an APK from this project's GitHub release, matching the advertised build.
-AppUpdate? parseUpdateManifest(Object? data, int installedBuild) {
+/// Why a check ended the way it did, so the app can tell a student
+/// "you are up to date" apart from "could not check".
+enum UpdateStatus { available, upToDate, unavailable, invalid, disabled }
+
+class UpdateCheck {
+  const UpdateCheck(this.status, {this.update, this.installedBuild = 0});
+
+  final UpdateStatus status;
+  final AppUpdate? update;
+  final int installedBuild;
+
+  /// Text for a student who tapped "Check for updates"; null when an update
+  /// is available (the update dialog speaks for itself).
+  String? get message => switch (status) {
+    UpdateStatus.available => null,
+    UpdateStatus.upToDate =>
+      'You already have the latest version (build $installedBuild).',
+    UpdateStatus.unavailable =>
+      'Could not reach the update server. Check your connection and try again.',
+    UpdateStatus.invalid =>
+      'The update information looked wrong, so it was ignored. Try again later.',
+    UpdateStatus.disabled => 'Update checks are turned off in this build.',
+  };
+}
+
+/// Reads a manifest and says what it means for [installedBuild]. The offered
+/// download must be an APK from this project's GitHub release, matching the
+/// advertised build.
+UpdateCheck evaluateManifest(Object? data, int installedBuild) {
+  if (installedBuild <= 0) return const UpdateCheck(UpdateStatus.disabled);
+  UpdateCheck bad() =>
+      UpdateCheck(UpdateStatus.invalid, installedBuild: installedBuild);
   if (data is String) {
     try {
       data = jsonDecode(data);
     } on FormatException {
-      return null;
+      return bad();
     }
   }
-  if (data is! Map) return null;
+  if (data is! Map) return bad();
   final build = data['build'];
   final version = data['version'];
+  if (build is! int || version is! String || version.isEmpty) return bad();
+  if (build <= installedBuild) {
+    return UpdateCheck(UpdateStatus.upToDate, installedBuild: installedBuild);
+  }
   final apk = Uri.tryParse('${data['apk'] ?? ''}');
-  if (build is! int || version is! String || version.isEmpty) return null;
-  if (build <= installedBuild || installedBuild <= 0) return null;
   if (apk == null ||
       apk.scheme != 'https' ||
       apk.host != 'github.com' ||
@@ -63,31 +93,42 @@ AppUpdate? parseUpdateManifest(Object? data, int installedBuild) {
       apk.port != 443 ||
       apk.hasQuery ||
       apk.hasFragment) {
-    return null;
+    return bad();
   }
   final expected =
       '/seenu08102006-hue/Student-information-app/releases/download/app-build-$build/';
   if (apk.path != '${expected}StudentSphere.apk' &&
       apk.path != '${expected}StudentPulse.apk') {
-    return null;
+    return bad();
   }
   final notes = data['notes'];
-  return AppUpdate(
-    version: version,
-    build: build,
-    apk: apk,
-    notes: notes is String ? notes.trim() : '',
+  return UpdateCheck(
+    UpdateStatus.available,
+    installedBuild: installedBuild,
+    update: AppUpdate(
+      version: version,
+      build: build,
+      apk: apk,
+      notes: notes is String ? notes.trim() : '',
+    ),
   );
 }
 
+/// The update a manifest offers, or null when it is not newer than
+/// [installedBuild] or does not make sense.
+AppUpdate? parseUpdateManifest(Object? data, int installedBuild) =>
+    evaluateManifest(data, installedBuild).update;
+
 /// Asks the release manifest whether a newer build exists. Never throws:
-/// being offline or GitHub being slow just means "no update right now".
-Future<AppUpdate?> checkForUpdate({
+/// being offline or GitHub being slow is reported as [UpdateStatus.unavailable].
+Future<UpdateCheck> checkUpdateStatus({
   required int installedBuild,
   Dio? dio,
   String url = updateManifestUrl,
 }) async {
-  if (url.isEmpty || installedBuild <= 0) return null;
+  if (url.isEmpty || installedBuild <= 0) {
+    return const UpdateCheck(UpdateStatus.disabled);
+  }
   final client =
       dio ??
       Dio(
@@ -102,13 +143,24 @@ Future<AppUpdate?> checkForUpdate({
       url,
       options: Options(headers: {'Cache-Control': 'no-cache'}),
     );
-    return parseUpdateManifest(response.data, installedBuild);
+    return evaluateManifest(response.data, installedBuild);
   } catch (_) {
-    return null;
+    return UpdateCheck(UpdateStatus.unavailable, installedBuild: installedBuild);
   } finally {
     if (dio == null) client.close(force: true);
   }
 }
+
+/// Like [checkUpdateStatus], for callers that only want the update itself.
+Future<AppUpdate?> checkForUpdate({
+  required int installedBuild,
+  Dio? dio,
+  String url = updateManifestUrl,
+}) async => (await checkUpdateStatus(
+  installedBuild: installedBuild,
+  dio: dio,
+  url: url,
+)).update;
 
 /// In-memory policy for foreground checks. Recheck after a pause, but show
 /// each build at most once per session unless the student explicitly asks.

@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studentpulse/core/update.dart';
 
@@ -102,4 +105,112 @@ void main() {
     );
     expect(update, isNull);
   });
+
+  group('update status tells students what happened', () {
+    Dio fakeDio(int status, String body) => Dio(
+      BaseOptions(responseType: ResponseType.plain),
+    )..httpClientAdapter = _FakeAdapter(status, body);
+
+    final newer =
+        '{"version":"1.2.0","build":107,"apk":"$apk","notes":"Faster feed"}';
+
+    test('newer, same, older, broken and disabled manifests', () {
+      final offered = evaluateManifest(newer, 106);
+      expect(offered.status, UpdateStatus.available);
+      expect(offered.update!.build, 107);
+      expect(offered.message, isNull);
+
+      final same = evaluateManifest(newer, 107);
+      expect(same.status, UpdateStatus.upToDate);
+      expect(same.update, isNull);
+      expect(same.message, contains('build 107'));
+      expect(evaluateManifest(newer, 200).status, UpdateStatus.upToDate);
+
+      expect(evaluateManifest('not json', 1).status, UpdateStatus.invalid);
+      expect(evaluateManifest(null, 1).status, UpdateStatus.invalid);
+      expect(
+        evaluateManifest({'version': '1.2.0', 'apk': apk}, 1).status,
+        UpdateStatus.invalid,
+      );
+      expect(
+        evaluateManifest({
+          'version': '1.2.0',
+          'build': 107,
+          'apk': 'https://example.org/a.apk',
+        }, 106).status,
+        UpdateStatus.invalid,
+      );
+      expect(evaluateManifest(newer, 0).status, UpdateStatus.disabled);
+    });
+
+    test('every status has a message except an available update', () {
+      for (final status in UpdateStatus.values) {
+        final message = UpdateCheck(status, installedBuild: 5).message;
+        expect(message == null, status == UpdateStatus.available);
+      }
+    });
+
+    test('a reachable release manifest is evaluated', () async {
+      final check = await checkUpdateStatus(
+        installedBuild: 106,
+        dio: fakeDio(200, newer),
+        url: 'https://example.test/version.json',
+      );
+      expect(check.status, UpdateStatus.available);
+      expect(check.update!.version, '1.2.0');
+    });
+
+    test('a missing release or garbled body is not "up to date"', () async {
+      final missing = await checkUpdateStatus(
+        installedBuild: 106,
+        dio: fakeDio(404, 'Not Found'),
+        url: 'https://example.test/version.json',
+      );
+      expect(missing.status, UpdateStatus.unavailable);
+
+      final garbled = await checkUpdateStatus(
+        installedBuild: 106,
+        dio: fakeDio(200, '<html>oops</html>'),
+        url: 'https://example.test/version.json',
+      );
+      expect(garbled.status, UpdateStatus.invalid);
+    });
+
+    test('an empty address or unknown installed build turns checks off', () async {
+      expect(
+        (await checkUpdateStatus(installedBuild: 106, url: '')).status,
+        UpdateStatus.disabled,
+      );
+      expect(
+        (await checkUpdateStatus(installedBuild: 0)).status,
+        UpdateStatus.disabled,
+      );
+    });
+
+    test('offline is reported as unavailable', () async {
+      final check = await checkUpdateStatus(
+        installedBuild: 1,
+        url: 'https://127.0.0.1:1/version.json',
+      );
+      expect(check.status, UpdateStatus.unavailable);
+      expect(check.message, contains('connection'));
+    });
+  });
+}
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.status, this.body);
+
+  final int status;
+  final String body;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => ResponseBody.fromString(body, status);
+
+  @override
+  void close({bool force = false}) {}
 }
