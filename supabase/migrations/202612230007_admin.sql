@@ -258,6 +258,7 @@ begin
             insert into public.event_domains (event_id, domain, rank) values (v_eid, 'general', 0);
             if to_regprocedure('public.sp_plan_new(integer[])') is not null then
                 perform public.sp_plan_new(array[v_eid]);
+                perform public.sp_plan_category_watches(array[v_eid]);
             end if;
         end if;
     end if;

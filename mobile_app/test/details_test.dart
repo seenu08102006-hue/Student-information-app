@@ -46,4 +46,16 @@ void main() {
         'Submit a talk proposal');
     expect(categoryFacts(_event('news', {'anything': 'x'})), isEmpty);
   });
+
+  test('the same item on other sources becomes extra links', () {
+    final e = Event.fromJson({
+      'id': 2, 'title': 'Sample', 'url': 'https://devpost.example/a', 'category': 'hackathon',
+      'first_seen_at': '2026-12-22T09:00:00Z',
+      'also_listed': [
+        {'source': 'hackerearth', 'source_label': 'HackerEarth challenges', 'url': 'https://hackerearth.example/a'},
+        {'source': 'x', 'source_label': 'Insecure', 'url': 'http://insecure.example/a'},
+      ],
+    });
+    expect(extraLinks(e).map((l) => l.label), ['Also on HackerEarth challenges']);
+  });
 }

@@ -19,7 +19,7 @@ from datetime import datetime
 
 from ..collectors.base import RawItem
 from ..processing.ingest import close_missing, has_succeeded_before, ingest_items, record_run
-from .notify import plan_new
+from .notify import plan_new, plan_watches
 from .push import notify_new_events
 
 log = logging.getLogger("studentpulse.pipeline")
@@ -44,7 +44,10 @@ def process_batch(batch: Batch) -> tuple[int, int]:
     # an empty or failed response must never close a whole category.
     if batch.complete_listing and found > 0:
         close_missing(batch.source, batch.started_at)
-    # Never notify about a source's first fill of an empty table.
+    # Never notify about a source's first fill of an empty table, except to
+    # students who asked to hear when an empty category gets items.
+    if new_ids:
+        plan_watches(new_ids)
     if new_ids and warmed_up:
         notify_new_events(new_ids)
         plan_new(new_ids)

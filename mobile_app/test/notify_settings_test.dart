@@ -49,6 +49,11 @@ void main() {
     expect(many.body, 'Item 0; Item 1 and 2 more');
     expect(many.payload, 'tab:notifications');
     expect(buildPlannedMessage(const []).payload, 'feed');
+    final followed = buildPlannedMessage([
+      {'event_id': 12, 'kind': 'category_available', 'title': 'Sample merit scholarship', 'category_label': 'Scholarships'},
+    ]);
+    expect(followed.title, 'Now available: Scholarships');
+    expect(followed.payload, 'event:12');
   });
 
   testWidgets('choosing a daily digest with quiet hours saves both', (tester) async {

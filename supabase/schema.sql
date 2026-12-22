@@ -220,6 +220,17 @@ returns jsonb language sql stable set search_path = public, pg_temp as $$
         'closed_at', public.sp_iso(e.closed_at),
         'status', public.sp_event_status(e),
         'details', coalesce(e.details::jsonb, '{}'::jsonb),
+        -- The same item as other sources list it (HTTPS links only).
+        'also_listed', coalesce((
+            select jsonb_agg(jsonb_build_object(
+                       'source', a ->> 'source',
+                       'source_label', coalesce(l.label, a ->> 'source'),
+                       'url', a ->> 'url'))
+            from jsonb_array_elements(
+                     case when jsonb_typeof(e.alternates::jsonb) = 'array' then e.alternates::jsonb
+                          else '[]'::jsonb end) a
+            left join public.sp_labels l on l.kind = 'source' and l.key = a ->> 'source'
+            where left(a ->> 'url', 8) = 'https://'), '[]'::jsonb),
         'bookmarked', coalesce(p_bookmarked, false),
         'score', p_score
     )

@@ -46,6 +46,7 @@ class Event {
     this.status = '',
     this.applicationUrl = '',
     this.details = const {},
+    this.alsoListed = const [],
   });
 
   final int id;
@@ -97,6 +98,9 @@ class Event {
   /// duration, paper authors and DOI, internship team...). Empty when none.
   final Map<String, dynamic> details;
 
+  /// The same item as other sources list it: (source label, HTTPS link).
+  final List<({String label, String url})> alsoListed;
+
   factory Event.fromJson(Map<String, dynamic> json) => Event(
         id: json['id'] as int,
         title: (json['title'] ?? '') as String,
@@ -128,6 +132,11 @@ class Event {
         status: (json['status'] ?? '') as String,
         applicationUrl: (json['application_url'] ?? '') as String,
         details: json['details'] is Map ? Map<String, dynamic>.from(json['details'] as Map) : const {},
+        alsoListed: [
+          for (final a in (json['also_listed'] as List? ?? const []))
+            if (a is Map && '${a['url'] ?? ''}'.startsWith('https://'))
+              (label: '${a['source_label'] ?? a['source'] ?? 'another source'}', url: '${a['url']}'),
+        ],
       );
 
   Event copyWith({bool? bookmarked}) => Event(
@@ -160,6 +169,7 @@ class Event {
         status: status,
         applicationUrl: applicationUrl,
         details: details,
+        alsoListed: alsoListed,
       );
 
   DateTime? get deadlineTime =>

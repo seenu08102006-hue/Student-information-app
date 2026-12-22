@@ -236,3 +236,35 @@ def test_aicte_notice_matching_several_kinds_is_flagged():
     item = AicteNoticesCollector().parse(rss)[0]
     assert item.category_hint == "quiz" and item.category_doubt == "Notice mentions quiz and scholarship; filed as quiz"
     assert build_event(item, "aicte_notices", ("aicte.gov.in",)).review_reason == item.category_doubt
+
+
+def test_the_same_item_from_another_source_is_one_listing_with_an_alternative_link(tmp_path, monkeypatch):
+    from app.collectors.base import RawItem
+    from app.core.db import session_scope
+    from app.core.models import Event
+    from app.processing.ingest import ingest_items
+    from sqlalchemy import select
+
+    def item(url, title="Sample Green Energy Hackathon 2027", deadline="2027-02-10T18:00:00Z", category_hint="hackathon"):
+        return RawItem(title=title, url=url, category_hint=category_hint, deadline=deadline)
+
+    _, first = ingest_items("devpost", [item("https://devpost.example/green")], ("devpost.example",))
+    _, second = ingest_items("hackerearth", [item("https://hackerearth.example/green", title="Hackathon 2027: Sample Green Energy",
+                                                  deadline="2027-02-11T18:30:00Z")], ("hackerearth.example",))
+    assert len(first) == 1 and second == []  # merged, not inserted
+    _, again = ingest_items("hackerearth", [item("https://hackerearth.example/green", title="Hackathon 2027: Sample Green Energy",
+                                                 deadline="2027-02-11T18:30:00Z")], ("hackerearth.example",))
+    assert again == []
+    with session_scope() as db:
+        stored = db.get(Event, first[0])
+        assert stored.alternates == [{"source": "hackerearth", "url": "https://hackerearth.example/green"}]
+
+    # Different dates, too-short titles and another category stay separate.
+    _, far = ingest_items("hackerearth", [item("https://hackerearth.example/green-2", deadline="2027-03-30T18:00:00Z")], ())
+    _, short_a = ingest_items("devpost", [item("https://devpost.example/short", title="Green Hackathon")], ())
+    _, short_b = ingest_items("mlh", [item("https://mlh.example/short", title="Green Hackathon")], ())
+    _, quiz = ingest_items("mlh", [item("https://mlh.example/quiz", title="Sample Green Energy Hackathon 2027",
+                                        category_hint="quiz")], ())
+    assert len(far) == 1 and len(short_a) == 1 and len(short_b) == 1 and len(quiz) == 1
+    with session_scope() as db:
+        assert db.scalar(select(Event).where(Event.url == "https://hackerearth.example/green")) is None

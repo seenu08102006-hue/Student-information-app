@@ -57,6 +57,7 @@ bool get firebaseConfigured =>
         'cancelled' => 'Cancelled',
         'postponed' => 'Postponed',
         'reopened' => 'Registration reopened',
+        'category_available' => 'Now available: ${row['category_label'] ?? 'opportunities'}',
         _ => 'New ${'${row['category_label'] ?? 'opportunity'}'.toLowerCase()}',
       };
   if (rows.length == 1) {

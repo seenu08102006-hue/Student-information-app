@@ -79,8 +79,8 @@ List<({IconData icon, String label, String value})> categoryFacts(Event event) {
   return rows;
 }
 
-/// Extra official links the source gave: a paper's PDF on arXiv, a
-/// conference's call for proposals. HTTPS only.
+/// Extra links: a paper's PDF on arXiv, a conference's call for proposals,
+/// and the same item on other sources. HTTPS only.
 List<({String label, Uri uri})> extraLinks(Event event) {
   final out = <({String label, Uri uri})>[];
   void add(String label, Object? raw, {String? hostSuffix}) {
@@ -92,5 +92,8 @@ List<({String label, Uri uri})> extraLinks(Event event) {
 
   add('Read PDF', event.details['pdf_url'], hostSuffix: 'arxiv.org');
   add('Submit a talk proposal', event.details['cfp_url']);
+  for (final other in event.alsoListed) {
+    add('Also on ${other.label}', other.url);
+  }
   return out;
 }

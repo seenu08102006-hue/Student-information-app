@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studentpulse/core/models.dart';
 import 'package:studentpulse/core/api.dart';
+import 'package:studentpulse/core/coverage.dart';
 import 'package:studentpulse/screens/explore_tab.dart';
 import 'package:studentpulse/screens/saved_tab.dart';
 import 'package:studentpulse/screens/event_detail.dart';
@@ -268,6 +269,23 @@ class _DiscoveryApi extends ApiClient {
 
   @override
   Future<void> markSeen(int id) async {}
+}
+
+/// Scholarships connected but empty; records "Notify me" requests.
+class _WatchApi extends _DiscoveryApi {
+  final requests = <String>[];
+  final watching = <String>{};
+  @override
+  Future<List<CategoryStatus>> categoryStatus() async => const [
+        CategoryStatus(category: 'scholarship', sources: 1, healthy: 1, failing: 0, pending: 3, items: 0),
+      ];
+  @override
+  Future<Set<String>> myCategoryWatches() async => {...watching};
+  @override
+  Future<void> watchCategory(String category, {bool on = true}) async {
+    requests.add('$category:$on');
+    on ? watching.add(category) : watching.remove(category);
+  }
 }
 
 class _SubscriptionApi extends ApiClient {
@@ -691,5 +709,28 @@ void main() {
       size: const Size(320, 640),
     );
     await _capture(tester, 'nav_small');
+  });
+
+  testWidgets('an empty category can be followed and unfollowed', (tester) async {
+    final api = _WatchApi();
+    await _show(
+      tester,
+      const ExploreTab(),
+      size: const Size(390, 844),
+      overrides: [sessionProvider.overrideWith(_SignedIn.new), apiProvider.overrideWithValue(api)],
+    );
+    // As Home's category shortcuts do: open Explore on Scholarships.
+    ProviderScope.containerOf(tester.element(find.byType(ExploreTab)))
+        .read(exploreRequestProvider.notifier)
+        .open(category: 'scholarship');
+    await tester.pumpAndSettle();
+    expect(find.text('No open scholarships right now'), findsOneWidget);
+    await tester.tap(find.text('Notify me when available'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('You will get a notification when new ones arrive'), findsOneWidget);
+    await tester.tap(find.text('Stop notifying me'));
+    await tester.pumpAndSettle();
+    expect(api.requests, ['scholarship:true', 'scholarship:false']);
+    expect(find.text('Notify me when available'), findsOneWidget);
   });
 }

@@ -21,6 +21,7 @@ _TITLES = {
     "cancelled": "Cancelled",
     "postponed": "Postponed",
     "reopened": "Registration reopened",
+    "category_available": "Now available: {category}",
 }
 
 
@@ -45,6 +46,23 @@ def plan_new(event_ids: list[int]) -> int:
         return 0
 
 
+def plan_watches(event_ids: list[int]) -> int:
+    """Tell students who follow an empty category that items arrived. Runs on
+    a source's first fill too (unlike plan_new). Never raises."""
+    if not event_ids:
+        return 0
+    try:
+        if not _available("public.sp_plan_category_watches(integer[])"):
+            return 0
+        with engine.begin() as conn:
+            return int(
+                conn.scalar(text("select public.sp_plan_category_watches(:ids)"), {"ids": list(event_ids)}) or 0
+            )
+    except Exception:  # noqa: BLE001 - a planning problem must not fail ingestion
+        log.exception("could not plan category notifications")
+        return 0
+
+
 def dispatch_outbox(limit: int = 100) -> dict[str, int]:
     """Push due outbox rows to registered devices, if Firebase is configured."""
     from .push import sender
@@ -56,8 +74,10 @@ def dispatch_outbox(limit: int = 100) -> dict[str, int]:
         rows = conn.execute(text("select * from public.sp_outbox_claim(:n)"), {"n": limit}).all()
     sent: list[int] = []
     dead: list[str] = []
-    for row_id, _user, event_id, kind, title, tokens in rows:
-        heading = _TITLES.get(kind, "StudentSphere").format(category="opportunity")
+    for row in rows:
+        row_id, _user, event_id, kind, title, tokens = row[:6]
+        category = row[6] if len(row) > 6 and row[6] else "opportunity"
+        heading = _TITLES.get(kind, "StudentSphere").format(category=category)
         delivered = False
         for token in tokens or []:
             outcome = sender.send(token, heading, title[:180], {"payload": f"event:{event_id}"})

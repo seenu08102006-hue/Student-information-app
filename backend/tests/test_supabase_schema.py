@@ -37,7 +37,7 @@ EVENT_KEYS = {
     "category", "category_label", "domains", "domain_labels", "organizer",
     "location", "mode", "prize", "eligibility", "verified", "verification_note",
     "deadline", "starts_at", "published_at", "first_seen_at", "bookmarked", "score",
-    "updated_at", "last_verified_at", "closed_at", "status", "application_url", "details",
+    "updated_at", "last_verified_at", "closed_at", "status", "application_url", "details", "also_listed",
 }
 USER_KEYS = {
     "id", "email", "name", "institution", "graduation_year", "domains", "categories",
@@ -1585,3 +1585,47 @@ def test_uncertain_categories_wait_for_an_admin_check(conn):
         _as(conn, admin, "select public.sp_admin_review_category(%s, 'party')", (first,))
     _as(conn, admin, "select public.sp_admin_correct_event(%s, %s)", (first, Jsonb({"category": "workshop"})))
     assert conn.execute("select review_reason from public.events where id = %s", (first,)).fetchone()[0] == ""
+
+
+def test_students_can_follow_an_empty_category_once(conn):
+    _reset_notify(conn)
+    from psycopg.types.json import Jsonb
+    conn.execute("delete from public.sp_category_watches")
+    keen = _signup(conn, "keen@example.com", domains=["law"])  # domains do not matter for a watch
+    muted = _signup(conn, "muted@example.com")
+    _as(conn, muted, "select public.sp_notify_settings_set(%s)", (Jsonb({"frequency": "off"}),))
+    assert _as(conn, keen, "select public.sp_watch_category('scholarship')") == {"category": "scholarship", "watching": True}
+    _as(conn, keen, "select public.sp_watch_category('scholarship')")  # twice is fine
+    _as(conn, muted, "select public.sp_watch_category('scholarship')")
+    _as(conn, keen, "select public.sp_watch_category('quiz')")
+    _as(conn, keen, "select public.sp_watch_category('quiz', false)")
+    assert _as(conn, keen, "select public.sp_my_category_watches()") == ["scholarship"]
+    with pytest.raises(errors.InvalidParameterValue):
+        _as(conn, keen, "select public.sp_watch_category('party')")
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, None, "select public.sp_watch_category('quiz')")
+
+    older = _event(conn, "Sample engineering scholarship", "scholarship", ["general"], deadline_in_days=20)
+    newer = _event(conn, "Sample merit scholarship", "scholarship", ["general"], deadline_in_days=30)
+    assert conn.execute("select public.sp_plan_category_watches(%s)", ([older, newer],)).fetchone()[0] == 1
+    rows = conn.execute("select user_id::text, event_id, kind from public.sp_notification_outbox").fetchall()
+    assert rows == [(keen, newer, "category_available")]
+    assert _as(conn, keen, "select public.sp_my_category_watches()") == []  # the watch ended
+    assert _as(conn, muted, "select public.sp_my_category_watches()") == ["scholarship"]  # kept while off
+    pulled = _as(conn, keen, "select public.sp_my_notifications()")["items"]
+    assert pulled[0]["kind"] == "category_available" and pulled[0]["category_label"] == "Scholarships"
+
+
+def test_other_sources_links_are_offered_as_alternatives(conn):
+    from psycopg.types.json import Jsonb
+    student = _signup(conn, "alternates@example.com", domains=["ai"])
+    event_id = _event(conn, "Sample alternates hackathon", "hackathon", ["ai"], deadline_in_days=10)
+    conn.execute("update public.events set alternates = %s where id = %s", (Jsonb([
+        {"source": "hackerearth", "url": "https://www.hackerearth.com/challenges/sample"},
+        {"source": "unknown_feed", "url": "http://insecure.example/sample"},
+    ]), event_id))
+    shown = _as(conn, student, "select public.sp_event(%s)", (event_id,))
+    assert shown["also_listed"] == [{"source": "hackerearth", "source_label": "HackerEarth challenges",
+                                     "url": "https://www.hackerearth.com/challenges/sample"}]
+    other = _event(conn, "Sample plain hackathon", "hackathon", ["ai"], deadline_in_days=10)
+    assert _as(conn, student, "select public.sp_event(%s)", (other,))["also_listed"] == []

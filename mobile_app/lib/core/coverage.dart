@@ -124,3 +124,13 @@ final categoryStatusProvider = FutureProvider<Map<String, CategoryStatus>>((ref)
     return const {};
   }
 });
+
+/// Categories the student asked to hear about when items arrive. Empty when
+/// signed out or when the backend cannot say.
+final categoryWatchesProvider = FutureProvider<Set<String>>((ref) async {
+  try {
+    return await ref.read(apiProvider).myCategoryWatches();
+  } catch (_) {
+    return const <String>{};
+  }
+});

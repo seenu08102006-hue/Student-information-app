@@ -186,6 +186,9 @@ class Event(Base):
     # Why the category needs a person's check ("" = no doubt). Cleared when
     # an admin confirms or corrects it; collection never sets it again.
     review_reason: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # The same item as listed by other sources: [{"source", "url"}], at most
+    # five, never the main link again. Shown as "Also on ...".
+    alternates: Mapped[list] = mapped_column(JSON, default=list, server_default=sa_text("'[]'"))
 
     domain_links: Mapped[list[EventDomain]] = relationship(
         back_populates="event",

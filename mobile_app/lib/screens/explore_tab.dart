@@ -103,6 +103,22 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
   int get _filterCount =>
       [_domain, _mode, _dates].where((v) => v != null).length;
 
+  Future<void> _toggleWatch(String category, bool watching) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final what = _categoryLabel.toLowerCase();
+    try {
+      await ref.read(apiProvider).watchCategory(category, on: !watching);
+      ref.invalidate(categoryWatchesProvider);
+      messenger.showSnackBar(SnackBar(
+        content: Text(watching
+            ? 'You will not be notified about $what'
+            : 'We will notify you when new $what arrive'),
+      ));
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<void> _filters() async {
     final result = await showModalBottomSheet<DiscoveryFilters>(
       context: context,
@@ -150,6 +166,12 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
       query: _query,
       filtered: _filterCount > 0,
     );
+    // An empty category (not an empty search) can be followed: one
+    // notification when its first new items arrive.
+    final category = _category;
+    final canWatch = category != null && _query.isEmpty && _filterCount == 0 && statuses[category] != null;
+    final watching = canWatch && (ref.watch(categoryWatchesProvider).value ?? const {}).contains(category);
+    final suggest = empty.noSource ? () => context.push('/suggest', extra: _category) : null;
 
     return AnnotatedRegion(
       value: appSystemUi,
@@ -288,9 +310,15 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
                       ? iconForCategory(_category!)
                       : Icons.search_off_rounded,
                   emptyTitle: empty.title,
-                  emptyMessage: empty.message,
-                  emptyActionLabel: empty.noSource ? 'Suggest an opportunity' : null,
-                  onEmptyAction: empty.noSource ? () => context.push('/suggest', extra: _category) : null,
+                  emptyMessage: watching
+                      ? '${empty.message} You will get a notification when new ones arrive.'
+                      : empty.message,
+                  emptyActionLabel: canWatch
+                      ? (watching ? 'Stop notifying me' : 'Notify me when available')
+                      : (empty.noSource ? 'Suggest an opportunity' : null),
+                  onEmptyAction: canWatch ? () => _toggleWatch(category, watching) : suggest,
+                  emptySecondaryLabel: canWatch && empty.noSource ? 'Suggest an opportunity' : null,
+                  onEmptySecondary: canWatch ? suggest : null,
                 ),
               ),
             ],

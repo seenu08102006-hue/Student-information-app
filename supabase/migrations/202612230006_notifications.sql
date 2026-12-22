@@ -39,7 +39,7 @@ create table if not exists public.sp_notification_outbox (
     id         bigserial primary key,
     user_id    uuid not null references auth.users (id) on delete cascade,
     event_id   integer not null references public.events (id) on delete cascade,
-    kind       text not null check (kind in ('new', 'deadline_extended', 'cancelled', 'postponed', 'reopened')),
+    kind       text not null,
     due_at     timestamptz not null,
     created_at timestamptz not null default now(),
     claimed_at timestamptz,
@@ -48,6 +48,21 @@ create table if not exists public.sp_notification_outbox (
     unique (user_id, event_id, kind)
 );
 create index if not exists sp_outbox_due on public.sp_notification_outbox (due_at) where sent_at is null;
+-- Named, so later kinds can be added by re-running this file.
+alter table public.sp_notification_outbox drop constraint if exists sp_notification_outbox_kind_check;
+alter table public.sp_notification_outbox add constraint sp_notification_outbox_kind_check
+    check (kind in ('new', 'deadline_extended', 'cancelled', 'postponed', 'reopened', 'category_available'));
+
+-- "Notify me when available" on an empty category: one notification when its
+-- first new items arrive, then the request ends by itself.
+create table if not exists public.sp_category_watches (
+    user_id    uuid not null references auth.users (id) on delete cascade,
+    category   text not null,
+    created_at timestamptz not null default now(),
+    primary key (user_id, category)
+);
+alter table public.sp_category_watches enable row level security;
+revoke all on public.sp_category_watches from public, anon, authenticated;
 alter table public.sp_notification_outbox enable row level security;
 revoke all on public.sp_notification_outbox from public, anon, authenticated;
 
@@ -156,6 +171,34 @@ end $$;
 revoke all on function public.sp_notify_settings_set(jsonb) from public, anon;
 grant execute on function public.sp_notify_settings_set(jsonb) to authenticated;
 
+-- ---------------------------------------------------------- category watches
+create or replace function public.sp_watch_category(p_category text, p_on boolean default true)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+    v_me uuid := public.sp_uid();
+begin
+    if not exists (select 1 from public.sp_labels where kind = 'category' and key = p_category) then
+        raise exception 'Unknown category.' using errcode = '22023';
+    end if;
+    if coalesce(p_on, true) then
+        insert into public.sp_category_watches (user_id, category) values (v_me, p_category)
+        on conflict do nothing;
+    else
+        delete from public.sp_category_watches where user_id = v_me and category = p_category;
+    end if;
+    return jsonb_build_object('category', p_category, 'watching', coalesce(p_on, true));
+end $$;
+revoke all on function public.sp_watch_category(text, boolean) from public, anon;
+grant execute on function public.sp_watch_category(text, boolean) to authenticated;
+
+create or replace function public.sp_my_category_watches()
+returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+    select coalesce(jsonb_agg(category order by category), '[]'::jsonb)
+    from public.sp_category_watches where user_id = public.sp_uid()
+$$;
+revoke all on function public.sp_my_category_watches() from public, anon;
+grant execute on function public.sp_my_category_watches() to authenticated;
+
 -- ---------------------------------------------------------------- planning
 -- When a notification for this student may go out: now, after quiet hours,
 -- at the next 08:00 (daily digest) or next Monday 08:00 (weekly), in the
@@ -259,6 +302,39 @@ begin
 end $$;
 revoke all on function public.sp_plan_new(integer[]) from public, anon, authenticated;
 
+-- New items in categories students follow: one row per student, for the
+-- newest open item of the category, and the watch ends. Unlike sp_plan_new
+-- this also runs on a source's first fill: that is exactly what they wait
+-- for. Students with notifications off keep their watch. Service-only.
+create or replace function public.sp_plan_category_watches(p_ids integer[])
+returns integer language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+    planned integer;
+begin
+    with fresh as (
+        select distinct on (e.category) e.category, e.id
+        from public.sp_recent_events() e
+        where e.id = any(p_ids)
+          and public.sp_event_status(e) not in ('registration_closed', 'completed', 'cancelled')
+        order by e.category, e.id desc
+    ), due as (
+        select w.user_id, w.category, f.id as event_id, public.sp_next_delivery(w.user_id) as due_at
+        from public.sp_category_watches w join fresh f on f.category = w.category
+    ), queued as (
+        insert into public.sp_notification_outbox (user_id, event_id, kind, due_at)
+        select user_id, event_id, 'category_available', due_at from due where due_at is not null
+        on conflict (user_id, event_id, kind) do nothing
+        returning 1
+    ), ended as (
+        delete from public.sp_category_watches w using due d
+        where w.user_id = d.user_id and w.category = d.category and d.due_at is not null
+        returning 1
+    )
+    select count(*) into planned from queued;
+    return planned;
+end $$;
+revoke all on function public.sp_plan_category_watches(integer[]) from public, anon, authenticated;
+
 -- Changes to an item students saved: deadline extended, cancelled,
 -- postponed, reopened.
 create or replace function public.sp_plan_saved_changes()
@@ -319,8 +395,11 @@ revoke all on function public.sp_my_notifications(integer) from public, anon;
 grant execute on function public.sp_my_notifications(integer) to authenticated;
 
 -- Push: the worker claims due rows for students with a registered device.
+-- The result columns changed (category_label added): drop first.
+drop function if exists public.sp_outbox_claim(integer);
 create or replace function public.sp_outbox_claim(p_limit integer default 100)
-returns table (id bigint, user_id uuid, event_id integer, kind text, title text, tokens text[])
+returns table (id bigint, user_id uuid, event_id integer, kind text, title text, tokens text[],
+               category_label text)
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
     return query
@@ -336,8 +415,10 @@ begin
         returning o.id, o.user_id, o.event_id, o.kind
     )
     select p.id, p.user_id, p.event_id, p.kind, e.title::text,
-           (select array_agg(d.token) from public.sp_devices d where d.user_id = p.user_id)
-    from picked p join public.events e on e.id = p.event_id;
+           (select array_agg(d.token) from public.sp_devices d where d.user_id = p.user_id),
+           coalesce(l.label, e.category)::text
+    from picked p join public.events e on e.id = p.event_id
+    left join public.sp_labels l on l.kind = 'category' and l.key = e.category;
 end $$;
 revoke all on function public.sp_outbox_claim(integer) from public, anon, authenticated;
 

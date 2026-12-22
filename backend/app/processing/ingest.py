@@ -10,7 +10,7 @@ import hashlib
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
@@ -20,12 +20,14 @@ from ..collectors.base import RawItem
 from ..core.db import now_utc, session_scope
 from ..core.models import CollectorRun, Event, EventDomain
 from .classifier import (
+    canonical_url,
     category_scores,
     classify_domains,
     classify_with_doubt,
     content_hash,
     detect_mode,
     normalise_text,
+    title_key,
 )
 from .taxonomy import CATEGORIES
 from .extract import find_deadline, find_eligibility, parse_datetime, short_summary
@@ -185,6 +187,58 @@ def build_event(item: RawItem, source: str, trusted_hosts: tuple[str, ...]) -> E
     return event
 
 
+SAME_ITEM_WINDOW = timedelta(days=2)
+MAX_ALTERNATES = 5
+
+
+def same_item_elsewhere(db: Session, event: Event, source: str) -> Event | None:
+    """The same opportunity already listed by another source: same category,
+    the same title words (at least three), and a deadline or start date
+    within two days. Strict on purpose: merging two different events would
+    hide one, while a missed match only shows a duplicate."""
+    if event.category not in OPPORTUNITY_CATEGORIES:
+        return None
+    key = title_key(event.title)
+    if len(key.split()) < 3:
+        return None
+    for name in ("deadline", "starts_at"):
+        when = getattr(event, name)
+        if when is None:
+            continue
+        column = getattr(Event, name)
+        candidates = db.scalars(
+            select(Event)
+            .where(
+                Event.category == event.category,
+                Event.source != source,
+                Event.active.is_(True),
+                Event.closed_at.is_(None),
+                column.between(when - SAME_ITEM_WINDOW, when + SAME_ITEM_WINDOW),
+            )
+            .limit(50)
+        ).all()
+        for candidate in candidates:
+            if title_key(candidate.title) == key:
+                return candidate
+    return None
+
+
+def add_alternate(event: Event, source: str, url: str) -> bool:
+    """Record another source's link for the same item. True if it changed."""
+    url = url.strip()[:2048]
+    if not url.startswith("https://") or canonical_url(url) == canonical_url(event.url):
+        return False
+    current = [a for a in (event.alternates or []) if isinstance(a, dict)]
+    mine = next((a for a in current if a.get("source") == source), None)
+    if mine is not None and mine.get("url") == url:
+        return False
+    if mine is None and len(current) >= MAX_ALTERNATES:
+        return False
+    # A new list, so the JSON column registers the change.
+    event.alternates = [a for a in current if a.get("source") != source] + [{"source": source, "url": url}]
+    return True
+
+
 def ingest_items(
     source: str,
     items: list[RawItem],
@@ -218,6 +272,13 @@ def ingest_items(
                 )
             if existing is None:
                 existing = db.scalar(select(Event).where(Event.content_hash == event.content_hash))
+            if existing is None:
+                twin = same_item_elsewhere(db, event, source)
+                if twin is not None:
+                    # Listed elsewhere already: keep one item, offer this link too.
+                    add_alternate(twin, source, event.url)
+                    twin.last_verified_at = now
+                    continue
             if existing is not None:
                 if existing.source != source:
                     # Another source reported the same item: it only confirms it.

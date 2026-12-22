@@ -780,6 +780,17 @@ class ApiClient {
 
   Future<Map<String, dynamic>> notifySettings() => _rpc('sp_notify_settings_get');
 
+  /// "Notify me when available": one notification when the first new items
+  /// arrive in [category], then the request ends by itself.
+  Future<void> watchCategory(String category, {bool on = true}) async {
+    await _rpc('sp_watch_category', {'p_category': category, 'p_on': on});
+  }
+
+  Future<Set<String>> myCategoryWatches() async {
+    final result = await _asUser('POST', '/rest/v1/rpc/sp_my_category_watches', body: const {});
+    return {for (final c in (result as List? ?? const [])) '$c'};
+  }
+
   Future<Map<String, dynamic>> setNotifySettings(Map<String, dynamic> settings) =>
       _rpc('sp_notify_settings_set', {'p': settings});
 

@@ -13,6 +13,8 @@ class EmptyState extends StatelessWidget {
     this.message = '',
     this.actionLabel,
     this.onAction,
+    this.secondaryLabel,
+    this.onSecondary,
     this.compact = false,
   });
 
@@ -21,6 +23,10 @@ class EmptyState extends StatelessWidget {
   final String message;
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// A quieter second choice under the main action (full size only).
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
 
   /// A card-sized version for one section of a screen.
   final bool compact;
@@ -100,6 +106,10 @@ class EmptyState extends StatelessWidget {
             if (action != null) ...[
               const SizedBox(height: AppSpace.lg),
               action,
+            ],
+            if (secondaryLabel != null && onSecondary != null) ...[
+              const SizedBox(height: AppSpace.xs),
+              TextButton(onPressed: onSecondary, child: Text(secondaryLabel!)),
             ],
           ],
         ),

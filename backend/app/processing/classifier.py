@@ -99,15 +99,19 @@ def canonical_url(url: str) -> str:
     return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), path, "", query, ""))
 
 
+def title_key(title: str) -> str:
+    """A title's distinct words, sorted: word order and punctuation ignored."""
+    words = _WORD_SPLIT.sub(" ", title.lower()).split()
+    return " ".join(sorted(set(words)))
+
+
 def content_hash(title: str, url: str) -> str:
     """Stable identity for an announcement.
 
     Keyed on the canonical URL plus a normalised title, so the same hackathon
     picked up from two different feeds collapses into one row.
     """
-    title_key = _WORD_SPLIT.sub(" ", title.lower()).strip()
-    title_key = " ".join(sorted(set(title_key.split())))
-    basis = f"{canonical_url(url)}|{title_key}"
+    basis = f"{canonical_url(url)}|{title_key(title)}"
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()
 
 

@@ -271,6 +271,7 @@ begin
         -- Matching students hear about a new listing (when notifications exist).
         if v_new and to_regprocedure('public.sp_plan_new(integer[])') is not null then
             perform public.sp_plan_new(array[v_eid]);
+            perform public.sp_plan_category_watches(array[v_eid]);
         end if;
     else
         if v_eid is null then
