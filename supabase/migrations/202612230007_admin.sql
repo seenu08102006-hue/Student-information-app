@@ -45,6 +45,8 @@ begin
             where resolved_at is null and kind = 'incorrect_info'),
         'pending_submissions', (select count(*) from public.sp_submissions where status = 'pending'),
         'pending_publisher_requests', (select count(*) from public.sp_publisher_requests where status = 'pending'),
+        'category_checks', (select count(*) from public.events
+            where review_reason <> '' and active and closed_at is null),
         'notifications', (select jsonb_build_object(
             'waiting', count(*) filter (where sent_at is null and due_at <= now()),
             'scheduled', count(*) filter (where sent_at is null and due_at > now()),
@@ -161,6 +163,8 @@ begin
     end if;
     update public.events set
         category = coalesce(p ->> 'category', category),
+        -- A person chose the category: it no longer needs a check.
+        review_reason = case when p ? 'category' then '' else review_reason end,
         lifecycle_override = coalesce(p ->> 'lifecycle_override', lifecycle_override),
         active = coalesce((p ->> 'active')::boolean, active),
         updated_at = now()
@@ -187,10 +191,43 @@ begin
                 'id', r.id, 'organization', r.organization, 'website_url', r.website_url,
                 'domain', r.domain, 'email_domain_match', r.email_domain_match,
                 'created_at', public.sp_iso(r.created_at)) order by r.created_at), '[]'::jsonb)
-            from public.sp_publisher_requests r where r.status = 'pending'));
+            from public.sp_publisher_requests r where r.status = 'pending'),
+        -- Items whose category collection could not settle (newest first).
+        'category_checks', (select coalesce(jsonb_agg(x.item order by x.first_seen_at desc), '[]'::jsonb)
+            from (select e.first_seen_at, jsonb_build_object(
+                    'id', e.id, 'title', e.title, 'url', e.url, 'category', e.category,
+                    'category_label', coalesce(l.label, e.category), 'source', e.source,
+                    'reason', e.review_reason, 'first_seen_at', public.sp_iso(e.first_seen_at)) as item
+                  from public.events e
+                  left join public.sp_labels l on l.kind = 'category' and l.key = e.category
+                  where e.review_reason <> '' and e.active and e.closed_at is null
+                  order by e.first_seen_at desc limit 50) x));
 end $$;
 revoke all on function public.sp_admin_queue() from public, anon;
 grant execute on function public.sp_admin_queue() to authenticated;
+
+-- Category check: confirm the category (no category given) or file the item
+-- under another one. Either way it leaves the queue for good.
+create or replace function public.sp_admin_review_category(p_event integer, p_category text default null)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+    perform public.sp_require_admin();
+    if p_category is not null
+       and not exists (select 1 from public.sp_labels where kind = 'category' and key = p_category) then
+        raise exception 'Unknown category.' using errcode = '22023';
+    end if;
+    update public.events set
+        category = coalesce(p_category, category),
+        review_reason = '',
+        updated_at = case when p_category is not null and p_category <> category then now() else updated_at end
+    where id = p_event and review_reason <> '';
+    if not found then
+        raise exception 'That item is not waiting for a category check.' using errcode = 'P0002';
+    end if;
+    return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.sp_admin_review_category(integer, text) from public, anon;
+grant execute on function public.sp_admin_review_category(integer, text) to authenticated;
 
 -- Approve: the suggestion becomes a listing marked as a reviewed community
 -- suggestion (not "verified": the link was not reported by its own source).

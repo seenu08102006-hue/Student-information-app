@@ -204,3 +204,35 @@ def test_details_refresh_silently_and_are_cleaned():
     assert stored.details["registrations"] == 250
     assert clean_details({"ok": "x" * 400, "": 1, "n": None, "obj": {"a": 1}, "flag": False, "list": [1, "", {"x": 1}]}) == {
         "ok": "x" * 300, "flag": False, "list": ["1"]}
+
+
+def test_uncertain_categories_are_flagged_for_review():
+    from app.collectors.base import RawItem
+    from app.processing.classifier import classify_with_doubt
+
+    assert classify_with_doubt("sample hackathon with a coding challenge") == (
+        "hackathon", "Equally likely: Hackathons or Coding contests")
+    assert classify_with_doubt("a hackathon hackathon datathon")[1] == ""
+    assert classify_with_doubt("sample announcement")[0] == "news"
+    assert "No category words" in classify_with_doubt("sample announcement")[1]
+
+    no_hint = build_event(RawItem(title="Sample hackathon and coding challenge", url="https://x.example/a"), "feed", ())
+    assert no_hint.category == "hackathon" and no_hint.review_reason.startswith("Equally likely")
+    hinted = build_event(RawItem(title="Sample hackathon and coding challenge", url="https://x.example/b",
+                                 category_hint="contest"), "feed", ())
+    assert hinted.category == "contest" and hinted.review_reason == ""  # a source's own hint is trusted
+    news = build_event(RawItem(title="Apply for the Sample scholarship and fellowship 2027", url="https://x.example/c",
+                               category_hint="news"), "feed", ())
+    assert news.category == "news" and news.review_reason.startswith("Reads like Scholarships (2 signs)")
+    plain_news = build_event(RawItem(title="Sample company ships a scholarship portal", url="https://x.example/d",
+                                     category_hint="news"), "feed", ())
+    assert plain_news.review_reason == ""  # one sign is not enough
+
+
+def test_aicte_notice_matching_several_kinds_is_flagged():
+    rss = """<?xml version="1.0"?><rss version="2.0"><channel><title>AICTE</title>
+<item><title>Sample Quiz and Scholarship for students</title><link>https://aicte.gov.in/node/9</link></item>
+</channel></rss>"""
+    item = AicteNoticesCollector().parse(rss)[0]
+    assert item.category_hint == "quiz" and item.category_doubt == "Notice mentions quiz and scholarship; filed as quiz"
+    assert build_event(item, "aicte_notices", ("aicte.gov.in",)).review_reason == item.category_doubt

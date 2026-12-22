@@ -183,6 +183,9 @@ class Event(Base):
     # Category-specific facts exactly as the source gives them (contest
     # duration, paper authors and DOI, internship team, conference ranking).
     details: Mapped[dict] = mapped_column(JSON, default=dict, server_default=sa_text("'{}'"))
+    # Why the category needs a person's check ("" = no doubt). Cleared when
+    # an admin confirms or corrects it; collection never sets it again.
+    review_reason: Mapped[str] = mapped_column(String(200), default="", server_default="")
 
     domain_links: Mapped[list[EventDomain]] = relationship(
         back_populates="event",

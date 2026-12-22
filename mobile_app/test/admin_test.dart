@@ -37,7 +37,15 @@ class _Api extends ApiClient {
         'publisher_requests': [
           {'id': 5, 'organization': 'Sample College', 'domain': 'sample-college.ac.in', 'email_domain_match': true},
         ],
+        'category_checks': [
+          {'id': 77, 'title': 'Sample Quiz and Scholarship notice', 'category': 'quiz',
+           'category_label': 'Quizzes', 'source': 'aicte_notices',
+           'reason': 'Notice mentions quiz and scholarship; filed as quiz'},
+        ],
       };
+  @override
+  Future<void> adminReviewCategory(int eventId, {String? category}) async =>
+      calls.add('category:$eventId:$category');
   @override
   Future<void> adminSetSource(String id, {bool? enabled, bool retry = false}) async =>
       calls.add('source:$id:$enabled:$retry');
@@ -107,5 +115,22 @@ void main() {
     await tester.pumpWidget(_host(_Api(), scale: 1.3));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('uncertain categories can be confirmed or re-filed', (tester) async {
+    final api = _Api();
+    await tester.pumpWidget(_host(api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review queue'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Notice mentions quiz and scholarship'), findsOneWidget);
+    await tester.tap(find.byTooltip('Category is right'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('File under another category'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quizzes'), findsNothing); // its current category is not offered
+    await tester.tap(find.text('Scholarships'));
+    await tester.pumpAndSettle();
+    expect(api.calls, containsAllInOrder(['category:77:null', 'category:77:scholarship']));
   });
 }

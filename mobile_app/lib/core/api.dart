@@ -433,6 +433,11 @@ class ApiClient {
       _rpc('sp_admin_review_submission', {'p_id': id, 'p_approve': approve});
   Future<Map<String, dynamic>> adminReviewPublisher(int id, {required bool approve}) =>
       _rpc('sp_admin_review_publisher', {'p_id': id, 'p_approve': approve});
+  /// Confirm an uncertain category (no [category]) or file the item under
+  /// another one.
+  Future<void> adminReviewCategory(int eventId, {String? category}) async {
+    await _rpc('sp_admin_review_category', {'p_event': eventId, 'p_category': category});
+  }
 
   // My Goals uses the existing authenticated request/refresh path.
   Future<Map<String, dynamic>> goals() => _rpc('sp_goals_list');

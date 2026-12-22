@@ -100,6 +100,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
         _stat('Found today', items['discovered_today']),
         _stat('Updated today', items['updated_today']),
         _stat('Broken links reported', o['broken_link_reports']),
+        _stat('Category checks', o['category_checks']),
         _stat('Expired, still listed', items['expired']),
         _stat('Detection delay (min)', o['detection_delay_minutes_24h']),
         _stat('Publisher latency (ms)', o['publisher_latency_ms_24h']),
@@ -218,13 +219,62 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
     }
   }
 
+  static const _categories = {
+    'hackathon': 'Hackathons', 'quiz': 'Quizzes', 'contest': 'Coding contests',
+    'internship': 'Internships', 'scholarship': 'Scholarships', 'research': 'Research papers',
+    'workshop': 'Workshops', 'conference': 'Conferences', 'news': 'Tech news',
+  };
+
+  Future<void> _refile(Map<String, dynamic> item) async {
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('File under'),
+        children: [
+          for (final c in _categories.entries)
+            if (c.key != item['category'])
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, c.key), child: Text(c.value)),
+        ],
+      ),
+    );
+    if (chosen == null) return;
+    await _act(
+      () => ref.read(apiProvider).adminReviewCategory(item['id'] as int, category: chosen),
+      'Filed under ${_categories[chosen]}',
+    );
+  }
+
   Widget _queueTab() {
     final subs = _rows(_queue['submissions']);
     final reqs = _rows(_queue['publisher_requests']);
-    if (subs.isEmpty && reqs.isEmpty) {
+    final checks = _rows(_queue['category_checks']);
+    if (subs.isEmpty && reqs.isEmpty && checks.isEmpty) {
       return const EmptyState(icon: Icons.inbox_outlined, title: 'Nothing waiting for review');
     }
     return ListView(padding: const EdgeInsets.all(AppSpace.screen), children: [
+      for (final c in checks)
+        Card(
+          child: ListTile(
+            title: Text('${c['title']}'),
+            subtitle: Text('Category check · filed as ${c['category_label']} · ${c['source']}\n${c['reason']}'),
+            isThreeLine: true,
+            trailing: Wrap(children: [
+              IconButton(
+                tooltip: 'Category is right',
+                icon: const Icon(Icons.check),
+                onPressed: () => _act(
+                  () => ref.read(apiProvider).adminReviewCategory(c['id'] as int),
+                  'Category confirmed',
+                ),
+              ),
+              IconButton(
+                tooltip: 'File under another category',
+                icon: const Icon(Icons.drive_file_move_outline),
+                onPressed: () => _refile(c),
+              ),
+            ]),
+          ),
+        ),
       for (final s in subs)
         Card(
           child: ListTile(

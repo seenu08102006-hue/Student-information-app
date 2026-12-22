@@ -61,7 +61,35 @@ void main() {
     await tester.ensureVisible(find.text('Save'));
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(api.saved, {'frequency': 'daily', 'quiet_start': 22, 'quiet_end': 7});
+    expect(api.saved, {'frequency': 'daily', 'quiet_start': 22, 'quiet_end': 7, 'modes': [], 'places': []});
+  });
+
+  testWidgets('how and where a student can take part are saved', (tester) async {
+    final api = _Api()
+      ..stored = {'frequency': 'immediate', 'modes': ['online'], 'places': ['Hyderabad']};
+    await tester.pumpWidget(_host(api));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'Hyderabad'), findsOneWidget);
+    await tester.ensureVisible(find.text('In person'));
+    await tester.tap(find.text('In person'));
+    await tester.enterText(find.byType(TextField), 'Hyd%');
+    await tester.tap(find.byTooltip('Add place'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('letters only'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'hyderabad');
+    await tester.tap(find.byTooltip('Add place'));
+    await tester.pumpAndSettle();
+    expect(find.text('Already added.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '  Ranga   Reddy ');
+    await tester.tap(find.byTooltip('Add place'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Remove Hyderabad'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(api.saved?['modes'], ['offline', 'online']);
+    expect(api.saved?['places'], ['Ranga Reddy']);
   });
 
   testWidgets('settings fit a small phone with large text', (tester) async {

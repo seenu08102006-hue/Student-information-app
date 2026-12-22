@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import urlparse, urlunparse
 
-from .taxonomy import CATEGORY_KEYWORDS, DOMAIN_KEYWORDS
+from .taxonomy import CATEGORIES, CATEGORY_KEYWORDS, DOMAIN_KEYWORDS
 
 _WORD_SPLIT = re.compile(r"[^a-z0-9+#./]+")
 _TRACKING_PARAMS_PREFIX = ("utm_", "fbclid", "gclid", "mc_", "ref", "source")
@@ -29,16 +29,32 @@ def _contains(haystack: str, needle: str) -> bool:
     return needle in haystack
 
 
-def classify_category(text: str, fallback: str = "news") -> str:
-    """Pick the single best category for an item."""
+def category_scores(text: str) -> dict[str, int]:
+    """Keyword hits per category, in taxonomy order; categories with none left out."""
     scores: dict[str, int] = {}
     for category, keywords in CATEGORY_KEYWORDS.items():
         hits = sum(1 for kw in keywords if _contains(text, kw))
         if hits:
             scores[category] = hits
+    return scores
+
+
+def classify_with_doubt(text: str, fallback: str = "news") -> tuple[str, str]:
+    """The best category, and why a person should check it ("" when clear):
+    no category words at all, or two categories equally likely."""
+    scores = category_scores(text)
     if not scores:
-        return fallback
-    return max(scores.items(), key=lambda kv: kv[1])[0]
+        return fallback, f"No category words found; filed as {CATEGORIES.get(fallback, fallback)}"
+    ranked = sorted(scores.items(), key=lambda kv: -kv[1])  # stable: taxonomy order on ties
+    best, hits = ranked[0]
+    if len(ranked) > 1 and ranked[1][1] == hits:
+        return best, f"Equally likely: {CATEGORIES.get(best, best)} or {CATEGORIES.get(ranked[1][0], ranked[1][0])}"
+    return best, ""
+
+
+def classify_category(text: str, fallback: str = "news") -> str:
+    """Pick the single best category for an item."""
+    return classify_with_doubt(text, fallback)[0]
 
 
 def classify_domains(text: str, limit: int = 4) -> list[str]:

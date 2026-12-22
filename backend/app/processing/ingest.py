@@ -20,12 +20,14 @@ from ..collectors.base import RawItem
 from ..core.db import now_utc, session_scope
 from ..core.models import CollectorRun, Event, EventDomain
 from .classifier import (
-    classify_category,
+    category_scores,
     classify_domains,
+    classify_with_doubt,
     content_hash,
     detect_mode,
     normalise_text,
 )
+from .taxonomy import CATEGORIES
 from .extract import find_deadline, find_eligibility, parse_datetime, short_summary
 from .verify import verify
 
@@ -107,10 +109,28 @@ def refresh_existing(existing: Event, fresh: Event, now) -> bool:
     return changed
 
 
+def category_with_doubt(item: RawItem, text: str) -> tuple[str, str]:
+    """The item's category and, when a person should check it, why.
+
+    A source's own hint is trusted, except that a news item reading strongly
+    like an opportunity (two or more signs of one kind) is queued for a look:
+    students would want it filed where they search for opportunities."""
+    if not item.category_hint:
+        return classify_with_doubt(text)
+    if item.category_doubt or item.category_hint != "news":
+        return item.category_hint, item.category_doubt
+    signs = {k: v for k, v in category_scores(text).items() if k in OPPORTUNITY_CATEGORIES}
+    if signs:
+        guess, hits = max(signs.items(), key=lambda kv: kv[1])
+        if hits >= 2:
+            return "news", f"Reads like {CATEGORIES[guess]} ({hits} signs); its source files it as news"
+    return "news", ""
+
+
 def build_event(item: RawItem, source: str, trusted_hosts: tuple[str, ...]) -> Event:
     text = normalise_text(item.searchable())
     raw_text = " ".join([item.title, item.summary, item.extra_text])
-    category = item.category_hint or classify_category(text)
+    category, doubt = category_with_doubt(item, text)
     domains = classify_domains(text)
     mode = detect_mode(text) or ("online" if item.location.lower() == "online" else "")
     verified, note = verify(item.url.strip(), trusted_hosts)
@@ -134,6 +154,7 @@ def build_event(item: RawItem, source: str, trusted_hosts: tuple[str, ...]) -> E
             else ""
         ),
         category=category,
+        review_reason=doubt[:200],
         details=clean_details(item.details),
         organizer=item.organizer.strip()[:300],
         location=item.location.strip()[:300],

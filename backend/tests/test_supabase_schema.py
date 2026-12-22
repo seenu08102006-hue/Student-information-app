@@ -1510,3 +1510,78 @@ def test_organizer_details_are_allow_listed_and_shown(conn):
     user = _signup(conn, "details-reader@example.com")
     shown = _as(conn, user, "select public.sp_event(%s)", (result["event_id"],))
     assert shown["details"]["duration"] == "8 weeks"
+
+
+def test_notifications_respect_how_and_where_a_student_can_take_part(conn):
+    _reset_notify(conn)
+    from psycopg.types.json import Jsonb
+    online_only = _signup(conn, "online-only@example.com", domains=["ai"])
+    hyderabad = _signup(conn, "hyderabad@example.com", domains=["ai"])
+    telangana = _signup(conn, "telangana@example.com", domains=["ai"])
+    anywhere = _signup(conn, "anywhere@example.com", domains=["ai"])
+    _as(conn, online_only, "select public.sp_notify_settings_set(%s)", (Jsonb({"modes": ["online"]}),))
+    _as(conn, hyderabad, "select public.sp_notify_settings_set(%s)",
+        (Jsonb({"modes": ["offline"], "places": ["Hyderabad"]}),))
+    _as(conn, telangana, "select public.sp_notify_settings_set(%s)", (Jsonb({"places": ["telangana"]}),))
+
+    def item(name, mode, location):
+        event_id = _event(conn, f"Sample {name} AI workshop", "workshop", ["ai"], deadline_in_days=10)
+        conn.execute("update public.events set mode = %s, location = %s where id = %s", (mode, location, event_id))
+        return event_id
+
+    online = item("online", "online", "Online")
+    hyd = item("Hyderabad", "offline", "Hyderabad, Telangana")
+    blr = item("Bengaluru", "offline", "Bengaluru, Karnataka")
+    unknown = item("unknown", "", "")
+    hybrid = item("hybrid", "hybrid", "Bengaluru, Karnataka")
+    remote = item("remote", "", "Remote (India)")
+    conn.execute("select public.sp_plan_new(%s)", ([online, hyd, blr, unknown, hybrid, remote],))
+    got = {}
+    for user, event_id in conn.execute("select user_id::text, event_id from public.sp_notification_outbox").fetchall():
+        got.setdefault(user, set()).add(event_id)
+    assert got[online_only] == {online, unknown, hybrid, remote}
+    assert got[hyderabad] == {hyd, unknown}  # online items left out; hybrid in Bengaluru too far
+    assert got[telangana] == {online, hyd, unknown, hybrid, remote}
+    assert got[anywhere] == {online, hyd, blr, unknown, hybrid, remote}
+
+    # Stored cleanly; settings sent without them keep them.
+    _as(conn, hyderabad, "select public.sp_notify_settings_set(%s)",
+        (Jsonb({"places": [" Hyderabad ", "hyderabad", "Ranga Reddy"]}),))
+    _as(conn, hyderabad, "select public.sp_notify_settings_set(%s)", (Jsonb({"frequency": "daily"}),))
+    settings = _as(conn, hyderabad, "select public.sp_notify_settings_get()")
+    assert settings["places"] == ["Hyderabad", "Ranga Reddy"] and settings["modes"] == ["offline"]
+    assert settings["frequency"] == "daily"
+    for bad, message in (({"modes": ["teleport"]}, "Modes must be"),
+                         ({"places": [f"Town{c}" for c in "abcdef"]}, "At most five"),
+                         ({"places": ["Hyd%"]}, "letters only"),
+                         ({"places": "Hyderabad"}, "must be a list")):
+        with pytest.raises(errors.InvalidParameterValue, match=message):
+            _as(conn, hyderabad, "select public.sp_notify_settings_set(%s)", (Jsonb(bad),))
+
+
+def test_uncertain_categories_wait_for_an_admin_check(conn):
+    from psycopg.types.json import Jsonb
+    admin = _admin(conn, "category-admin@example.com")
+    student = _signup(conn, "category-student@example.com", domains=["ai"])
+    first = _event(conn, "Sample AI innovation challenge", "hackathon", ["ai"], deadline_in_days=10)
+    second = _event(conn, "Sample AI quiz contest", "quiz", ["ai"], deadline_in_days=10)
+    conn.execute("update public.events set review_reason = 'Equally likely: Quizzes or Coding contests' "
+                 "where id = any(%s)", ([first, second],))
+    assert _as(conn, admin, "select public.sp_admin_overview()")["category_checks"] >= 2
+    queue = _as(conn, admin, "select public.sp_admin_queue()")["category_checks"]
+    waiting = {row["id"]: row for row in queue}
+    assert waiting[second]["reason"].startswith("Equally likely") and waiting[second]["category"] == "quiz"
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, student, "select public.sp_admin_review_category(%s)", (first,))
+    _as(conn, admin, "select public.sp_admin_review_category(%s)", (first,))  # confirmed as it is
+    _as(conn, admin, "select public.sp_admin_review_category(%s, 'contest')", (second,))
+    rows = dict(conn.execute("select id, category from public.events where id = any(%s)", ([first, second],)).fetchall())
+    assert rows == {first: "hackathon", second: "contest"}
+    assert not {first, second} & {r["id"] for r in _as(conn, admin, "select public.sp_admin_queue()")["category_checks"]}
+    with pytest.raises(errors.NoDataFound):
+        _as(conn, admin, "select public.sp_admin_review_category(%s)", (first,))  # already checked
+    conn.execute("update public.events set review_reason = 'x' where id = %s", (first,))
+    with pytest.raises(errors.InvalidParameterValue, match="Unknown category"):
+        _as(conn, admin, "select public.sp_admin_review_category(%s, 'party')", (first,))
+    _as(conn, admin, "select public.sp_admin_correct_event(%s, %s)", (first, Jsonb({"category": "workshop"})))
+    assert conn.execute("select review_reason from public.events where id = %s", (first,)).fetchone()[0] == ""

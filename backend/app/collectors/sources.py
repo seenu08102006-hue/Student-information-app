@@ -873,9 +873,11 @@ class AicteNoticesCollector(RssCollector):
             words = f"{item.title} {item.summary}"
             if _AICTE_SKIP.search(item.title):
                 continue
-            kind = next((k for k, rule in _AICTE_KINDS if rule.search(words)), None)
-            if kind:
-                item.category_hint = kind
+            kinds = [k for k, rule in _AICTE_KINDS if rule.search(words)]
+            if kinds:
+                item.category_hint = kinds[0]
+                if len(kinds) > 1:
+                    item.category_doubt = f"Notice mentions {' and '.join(kinds)}; filed as {kinds[0]}"
                 kept.append(item)
         return kept
 

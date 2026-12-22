@@ -27,6 +27,11 @@ create table if not exists public.sp_notify_settings (
     timezone    text not null default 'Asia/Kolkata',
     updated_at  timestamptz not null default now()
 );
+-- Where a student can take part: 'online' and/or 'offline' (empty = any),
+-- and up to five places (cities/states) for in-person items (empty = anywhere).
+alter table public.sp_notify_settings
+    add column if not exists modes  text[] not null default '{}'::text[],
+    add column if not exists places text[] not null default '{}'::text[];
 alter table public.sp_notify_settings enable row level security;
 revoke all on public.sp_notify_settings from public, anon, authenticated;
 
@@ -82,7 +87,9 @@ begin
     return jsonb_build_object(
         'frequency', coalesce(s.frequency, 'immediate'),
         'quiet_start', s.quiet_start, 'quiet_end', s.quiet_end,
-        'timezone', coalesce(s.timezone, 'Asia/Kolkata'));
+        'timezone', coalesce(s.timezone, 'Asia/Kolkata'),
+        'modes', to_jsonb(coalesce(s.modes, '{}'::text[])),
+        'places', to_jsonb(coalesce(s.places, '{}'::text[])));
 end $$;
 revoke all on function public.sp_notify_settings_get() from public, anon;
 grant execute on function public.sp_notify_settings_get() to authenticated;
@@ -95,9 +102,39 @@ declare
     v_tz    text := coalesce(nullif(p ->> 'timezone', ''), 'Asia/Kolkata');
     v_start smallint := (p ->> 'quiet_start')::smallint;
     v_end   smallint := (p ->> 'quiet_end')::smallint;
+    v_modes  text[];
+    v_places text[];
 begin
     if v_freq not in ('immediate', 'daily', 'weekly', 'off') then
         raise exception 'Unknown frequency.' using errcode = '22023';
+    end if;
+    -- Modes and places are optional: an app that does not send them keeps
+    -- what was stored.
+    select coalesce(modes, '{}'), coalesce(places, '{}') into v_modes, v_places
+      from public.sp_notify_settings where user_id = v_me;
+    if p ? 'modes' then
+        if jsonb_typeof(p -> 'modes') <> 'array'
+           or exists (select 1 from jsonb_array_elements_text(p -> 'modes') as t(m) where m not in ('online', 'offline')) then
+            raise exception 'Modes must be online and/or offline.' using errcode = '22023';
+        end if;
+        select coalesce(array_agg(distinct m order by m), '{}') into v_modes
+          from jsonb_array_elements_text(p -> 'modes') as t(m);
+    end if;
+    if p ? 'places' then
+        if jsonb_typeof(p -> 'places') <> 'array' then
+            raise exception 'Places must be a list.' using errcode = '22023';
+        end if;
+        select coalesce(array_agg(x.place order by x.first), '{}') into v_places
+          from (select (array_agg(btrim(pl) order by ord))[1] as place, min(ord) as first
+                from jsonb_array_elements_text(p -> 'places') with ordinality as t(pl, ord)
+                where btrim(pl) <> ''
+                group by lower(btrim(pl))) x;
+        if cardinality(v_places) > 5 then
+            raise exception 'At most five places.' using errcode = '22023';
+        end if;
+        if exists (select 1 from unnest(v_places) pl where pl !~ '^[[:alpha:]][[:alpha:] .''-]{1,59}$') then
+            raise exception 'A place is a city, district or state name (letters only).' using errcode = '22023';
+        end if;
     end if;
     if p ? 'timezone' then
         begin
@@ -109,10 +146,11 @@ begin
     if (v_start is null) <> (v_end is null) then
         raise exception 'Give both quiet-hours start and end, or neither.' using errcode = '22023';
     end if;
-    insert into public.sp_notify_settings (user_id, frequency, quiet_start, quiet_end, timezone)
-    values (v_me, v_freq, v_start, v_end, v_tz)
+    insert into public.sp_notify_settings (user_id, frequency, quiet_start, quiet_end, timezone, modes, places)
+    values (v_me, v_freq, v_start, v_end, v_tz, coalesce(v_modes, '{}'), coalesce(v_places, '{}'))
     on conflict (user_id) do update set frequency = excluded.frequency, quiet_start = excluded.quiet_start,
-        quiet_end = excluded.quiet_end, timezone = excluded.timezone, updated_at = now();
+        quiet_end = excluded.quiet_end, timezone = excluded.timezone, modes = excluded.modes,
+        places = excluded.places, updated_at = now();
     return public.sp_notify_settings_get();
 end $$;
 revoke all on function public.sp_notify_settings_set(jsonb) from public, anon;
@@ -163,16 +201,39 @@ begin
 end $$;
 revoke all on function public.sp_next_delivery(uuid, timestamptz) from public, anon, authenticated;
 
+-- Can this student take part, given how (online/offline) and where they
+-- said they can? What an item does not state is never held against it:
+-- unknown mode passes the mode check, an unknown place passes the place
+-- check. Online items (and hybrid ones, for students open to online) need
+-- no place. A hybrid item suits online and in-person students alike.
+create or replace function public.sp_mode_place_ok(p_mode text, p_location text, p_modes text[], p_places text[])
+returns boolean language sql immutable set search_path = public, pg_temp as $$
+    with m as (
+        select case
+                   when p_mode in ('online', 'offline', 'hybrid') then p_mode
+                   when coalesce(p_location, '') ~* '\m(online|remote|virtual)\M' then 'online'
+                   else ''
+               end as mode
+    )
+    select (coalesce(cardinality(p_modes), 0) = 0 or m.mode in ('', 'hybrid') or m.mode = any(p_modes))
+       and (coalesce(cardinality(p_places), 0) = 0
+            or m.mode = 'online'
+            or (m.mode = 'hybrid' and (coalesce(cardinality(p_modes), 0) = 0 or 'online' = any(p_modes)))
+            or btrim(coalesce(p_location, '')) = ''
+            or exists (select 1 from unnest(p_places) pl where position(lower(pl) in lower(p_location)) > 0))
+    from m
+$$;
+
 -- New items: students whose domains and (Pro) category/verified preferences
--- match. At most 20 new-item rows per student per call, so a burst never
--- floods anyone. Service-only.
+-- match, and who can take part (mode and place). At most 20 new-item rows
+-- per student per call, so a burst never floods anyone. Service-only.
 create or replace function public.sp_plan_new(p_ids integer[])
 returns integer language plpgsql security definer set search_path = public, pg_temp as $$
 declare
     planned integer;
 begin
     with candidates as (
-        select e.id, e.category, e.verified, public.sp_event_domains(e.id) as doms
+        select e.id, e.category, e.verified, e.mode, e.location, public.sp_event_domains(e.id) as doms
         from public.sp_recent_events() e
         where e.id = any(p_ids)
           and public.sp_event_status(e) not in ('registration_closed', 'completed', 'cancelled')
@@ -182,8 +243,10 @@ begin
         from public.sp_profiles p
         join candidates c on cardinality(p.domains) = 0 or c.doms && p.domains
         left join public.sp_notification_preferences np on np.user_id = p.user_id
+        left join public.sp_notify_settings ns on ns.user_id = p.user_id
         where (np.user_id is null or cardinality(np.categories) = 0 or c.category = any(np.categories))
           and (np.user_id is null or not np.verified_only or c.verified)
+          and public.sp_mode_place_ok(c.mode, c.location, ns.modes, ns.places)
     ), timed as (
         select m.user_id, m.event_id, public.sp_next_delivery(m.user_id) as due
         from matches m where m.n <= 20

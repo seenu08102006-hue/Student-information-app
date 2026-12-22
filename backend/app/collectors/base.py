@@ -38,6 +38,9 @@ class RawItem:
     listing_note: str = ""
     # Category-specific facts the source states (see Event.details).
     details: dict = field(default_factory=dict)
+    # Set by a collector whose own rule could not settle the category
+    # (several rules matched): the item goes to the admin category check.
+    category_doubt: str = ""
 
     def searchable(self) -> str:
         return " ".join(
