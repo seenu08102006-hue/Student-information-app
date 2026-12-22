@@ -12,6 +12,35 @@ permissions:
   contents: read
 
 jobs:
+  app-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.47.9"
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  edge-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node --experimental-strip-types --test supabase/functions/tests/*_test.ts
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check supabase/functions/publisher-webhook/index.ts supabase/functions/websub/index.ts
+
   feed-diagnosis:
     runs-on: ubuntu-latest
     steps:
@@ -34,7 +63,7 @@ jobs:
   # "true". Applies this branch's schema once (additive), then collects with
   # --skip-schema. Refuses any database that is not the staging project.
   staging-refresh:
-    needs: feed-diagnosis
+    needs: [feed-diagnosis, edge-checks]
     if: github.event_name != 'pull_request' && vars.STAGING_ENGINE_READY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -69,6 +98,20 @@ jobs:
           PY
       - name: Deploy this branch's schema (additive)
         run: python -m app.cli supabase-setup
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Deploy the organizer and WebSub Edge Functions to staging
+        working-directory: .
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: |
+          supabase functions deploy publisher-webhook --project-ref kgnbwbhbzekguccyerdl --no-verify-jwt --use-api --yes
+          supabase functions deploy websub --project-ref kgnbwbhbzekguccyerdl --no-verify-jwt --use-api --yes
+      - name: Controlled end-to-end latency test (test data removed afterwards)
+        env:
+          STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+        run: python deploy/staging_latency_test.py
       - name: Collect real public data, no schema changes
         run: python -m app.cli collect-once --skip-schema
       - name: Report what the staging app can now read
