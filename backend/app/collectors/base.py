@@ -75,10 +75,77 @@ def make_client() -> httpx.AsyncClient:
     )
 
 
-async def polite_get(client: httpx.AsyncClient, url: str, **kwargs) -> httpx.Response:
+class NotModified(Exception):
+    """The source answered 304: nothing changed since the last fetch."""
+
+
+class RateLimited(Exception):
+    """The source asked us to slow down (429/503), maybe with Retry-After."""
+
+    def __init__(self, url: str, retry_after: float | None) -> None:
+        super().__init__(f"{url} asked to retry after {retry_after}s")
+        self.retry_after = retry_after
+
+
+# Conditional-request validators per URL: (ETag, Last-Modified). Loaded from
+# and saved to the database by the Supabase collection pass.
+VALIDATORS: dict[str, tuple[str, str]] = {}
+_MAX_RETRY_AFTER = 6 * 3600
+
+
+def request_key(url: str, params=None) -> str:
+    return str(httpx.URL(url, params=params))
+
+
+def parse_retry_after(value: str | None, now: datetime | None = None) -> float | None:
+    """Retry-After is seconds or an HTTP date. Capped at six hours."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(min(int(value), _MAX_RETRY_AFTER))
+    try:
+        from email.utils import parsedate_to_datetime
+
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    seconds = (when - (now or datetime.now(timezone.utc))).total_seconds()
+    return float(min(max(seconds, 0), _MAX_RETRY_AFTER))
+
+
+async def polite_get(
+    client: httpx.AsyncClient, url: str, *, conditional: bool = False, **kwargs
+) -> httpx.Response:
+    """GET with per-host pacing.
+
+    conditional=True sends the stored ETag / Last-Modified and raises
+    NotModified on a 304. Use it only for a source fetched in one request.
+    """
     await _throttle.wait(url)
-    response = await client.get(url, **kwargs)
+    key = request_key(url, kwargs.get("params"))
+    headers = dict(kwargs.pop("headers", None) or {})
+    if conditional and key in VALIDATORS:
+        etag, modified = VALIDATORS[key]
+        if etag:
+            headers["If-None-Match"] = etag
+        if modified:
+            headers["If-Modified-Since"] = modified
+    response = await client.get(url, headers=headers or None, **kwargs)
+    if response.status_code == 304:
+        raise NotModified(key)
+    if response.status_code in (429, 503):
+        raise RateLimited(key, parse_retry_after(response.headers.get("Retry-After")))
     response.raise_for_status()
+    if conditional:
+        etag = response.headers.get("ETag", "")
+        modified = response.headers.get("Last-Modified", "")
+        if etag or modified:
+            VALIDATORS[key] = (etag[:256], modified[:64])
     return response
 
 

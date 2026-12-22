@@ -143,7 +143,7 @@ def test_setup_is_repeatable(db_url):
     assert again.returncode == 0, again.stdout + again.stderr
 
 
-@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs", "sp_event_reports"])
+@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs", "sp_event_reports", "source_cursors"])
 @pytest.mark.parametrize("role_is_user", [False, True])
 def test_no_table_is_reachable_through_the_api(conn, table, role_is_user):
     user = _signup(conn, "a@example.com") if role_is_user else None

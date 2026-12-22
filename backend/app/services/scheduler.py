@@ -14,7 +14,8 @@ import time
 from ..collectors import REGISTRY, make_client
 from ..core.config import SCHEDULER_TICK_SECONDS
 from ..core.db import now_utc
-from ..processing.ingest import record_run
+from ..collectors.base import NotModified, RateLimited
+from ..processing.ingest import record_run, touch_verified
 from .pipeline import Batch, pipeline
 from .push import send_deadline_reminders
 
@@ -32,6 +33,10 @@ class Scheduler:
     def __init__(self) -> None:
         self._next_run: dict[str, float] = {}
         self._failures: dict[str, int] = {}
+        # Seconds a source asked us to wait (Retry-After), applied once.
+        self._retry_after: dict[str, float] = {}
+        # Sources that answered "not modified" in the latest pass.
+        self.unchanged: set[str] = set()
         self._task: asyncio.Task | None = None
         self._stopping = asyncio.Event()
         self.last_cycle_at: str | None = None
@@ -63,6 +68,23 @@ class Scheduler:
         started = now_utc()
         try:
             items = await collector.fetch(client)
+        except NotModified:
+            self._failures.pop(collector.name, None)
+            self.unchanged.add(collector.name)
+            await asyncio.to_thread(touch_verified, collector.name)
+            await asyncio.to_thread(record_run, collector.name, started, 0, 0, None)
+            return 0, 0
+        except RateLimited as exc:
+            self._failures[collector.name] = min(
+                self._failures.get(collector.name, 0) + 1, _MAX_BACKOFF
+            )
+            if exc.retry_after:
+                self._retry_after[collector.name] = exc.retry_after
+            log.warning("%s rate limited, retry after %s s", collector.name, exc.retry_after)
+            await asyncio.to_thread(
+                record_run, collector.name, started, 0, 0, f"RateLimited: retry after {exc.retry_after}s"
+            )
+            return 0, 0
         except Exception as exc:  # noqa: BLE001 - one bad source must not stop the rest
             self._failures[collector.name] = min(
                 self._failures.get(collector.name, 0) + 1, _MAX_BACKOFF
@@ -94,13 +116,16 @@ class Scheduler:
         backoff = 2 ** self._failures.get(collector.name, 0)
         # A little jitter so every source does not fire on the same second.
         jitter = random.uniform(0, collector.interval_seconds * 0.1)
-        self._next_run[collector.name] = (
-            time.monotonic() + collector.interval_seconds * backoff + jitter
+        wait = max(
+            collector.interval_seconds * backoff,
+            self._retry_after.pop(collector.name, 0.0),
         )
+        self._next_run[collector.name] = time.monotonic() + wait + jitter
 
     async def run_once(self, only: str | None = None) -> dict[str, tuple[int, int]]:
         """Run every due source once. Used by the loop and by /admin/collect."""
         results: dict[str, tuple[int, int]] = {}
+        self.unchanged = set()
         now = time.monotonic()
         due = [
             c

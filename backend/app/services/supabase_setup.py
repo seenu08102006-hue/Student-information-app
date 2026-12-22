@@ -150,7 +150,11 @@ def _has_registry() -> bool:
 
 
 def _switched_off() -> set[str]:
-    """Sources an administrator disabled or whose permission is not granted."""
+    """Sources not to fetch this pass.
+
+    Disabled by an administrator, permission not granted, or circuit open: 5+
+    failures in a row are retried at most every 6 hours instead of every run.
+    """
     if not _has_registry():
         return set()
     with engine.connect() as conn:
@@ -158,7 +162,9 @@ def _switched_off() -> set[str]:
             conn.scalars(
                 text(
                     "select id from public.sp_sources "
-                    "where not enabled or permission_status <> 'permitted'"
+                    "where not enabled or permission_status <> 'permitted' "
+                    "or (consecutive_failures >= 5 "
+                    "    and last_attempt_at > now() - interval '6 hours')"
                 )
             )
         )
@@ -171,7 +177,7 @@ def _refresh_health() -> None:
         conn.execute(text("select public.sp_sources_refresh_health()"))
 
 
-async def _collect_all() -> dict[str, tuple[int, int]]:
+async def _collect_all() -> tuple[dict[str, tuple[int, int]], set[str]]:
     # Imported here: the scheduler pulls in the processing pipeline, which the
     # setup-only path does not need.
     from .pipeline import pipeline
@@ -182,12 +188,18 @@ async def _collect_all() -> dict[str, tuple[int, int]]:
         if collector.name in off:
             collector.enabled = False
             log.info("%s: switched off in the source registry, skipped", collector.name)
+    from ..collectors.base import VALIDATORS
+    from ..processing.ingest import load_validators, save_validators
+
+    VALIDATORS.update(load_validators())
     runner = Scheduler()
     pipeline.start()
     try:
-        return await runner.run_once()
+        results = await runner.run_once()
     finally:
         await pipeline.stop()
+    save_validators(dict(VALIDATORS))
+    return results, runner.unchanged
 
 
 def collect_once(apply: bool = True) -> int:
@@ -200,14 +212,19 @@ def collect_once(apply: bool = True) -> int:
         apply_schema()
     else:
         _require_postgres()
-    results = asyncio.run(_collect_all())
+    results, unchanged = asyncio.run(_collect_all())
     _refresh_health()
     found = sum(f for f, _ in results.values())
     inserted = sum(i for _, i in results.values())
-    failed = [name for name, (f, _) in results.items() if f == 0]
+    # "Not modified" is a healthy answer, not an empty one.
+    failed = [name for name, (f, _) in results.items() if f == 0 and name not in unchanged]
     for name, (f, i) in sorted(results.items()):
-        print(f"  {name:<28} found {f:>4}  new {i:>4}")
-    print(f"{len(results)} sources: {found} found, {inserted} new, {len(failed)} returned nothing")
+        note = "  (not modified)" if name in unchanged else ""
+        print(f"  {name:<28} found {f:>4}  new {i:>4}{note}")
+    print(
+        f"{len(results)} sources: {found} found, {inserted} new, "
+        f"{len(unchanged)} not modified, {len(failed)} returned nothing"
+    )
     # Some sources are legitimately empty at times; only a total wipe-out is
     # a failure worth a red run in GitHub Actions.
     return 1 if results and len(failed) == len(results) else 0

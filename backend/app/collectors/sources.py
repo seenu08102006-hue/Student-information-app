@@ -122,7 +122,7 @@ class CodeforcesCollector(Collector):
     URL = "https://codeforces.com/api/contest.list"
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
-        response = await polite_get(client, self.URL, params={"gym": "false"})
+        response = await polite_get(client, self.URL, conditional=True, params={"gym": "false"})
         payload = response.json()
         if payload.get("status") != "OK":
             raise RuntimeError(f"codeforces returned {payload.get('comment')}")
@@ -172,7 +172,7 @@ class HackerEarthCollector(Collector):
     URL = "https://www.hackerearth.com/chrome-extension/events/"
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
-        response = await polite_get(client, self.URL)
+        response = await polite_get(client, self.URL, conditional=True)
         payload = response.json()
         entries = payload.get("response") if isinstance(payload, dict) else payload
         if not isinstance(entries, list):
@@ -227,6 +227,7 @@ class ArxivCollector(Collector):
         response = await polite_get(
             client,
             self.URL,
+            conditional=True,
             params={
                 "search_query": f"cat:{self.category}",
                 "sortBy": "submittedDate",
@@ -308,7 +309,7 @@ class RssCollector(Collector):
         self.website_url = f"https://{urlparse(url).hostname}" if url.startswith("https://") else ""
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
-        response = await polite_get(client, self.url)
+        response = await polite_get(client, self.url, conditional=True)
         parsed = feedparser.parse(response.text)
         items: list[RawItem] = []
         for entry in parsed.entries[:40]:
@@ -369,7 +370,7 @@ class GreenhouseCollector(Collector):
         self.trusted_hosts = ("greenhouse.io", domain) if domain else ("greenhouse.io",)
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
-        response = await polite_get(client, self.URL)
+        response = await polite_get(client, self.URL, conditional=True)
         items: list[RawItem] = []
         for job in response.json().get("jobs", []):
             title = strip_html(job.get("title"))
@@ -412,7 +413,7 @@ class LeverCollector(Collector):
         self.trusted_hosts = ("lever.co",)
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
-        response = await polite_get(client, self.URL, params={"mode": "json"})
+        response = await polite_get(client, self.URL, conditional=True, params={"mode": "json"})
         items: list[RawItem] = []
         for job in response.json():
             title = strip_html(job.get("text"))

@@ -240,6 +240,18 @@ class Seen(Base):
     seen_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class SourceCursor(Base):
+    """Conditional-request validators per fetched URL (ETag, Last-Modified),
+    so separate collection runs can still ask "changed since last time?"."""
+
+    __tablename__ = "source_cursors"
+
+    request_key: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    etag: Mapped[str] = mapped_column(String(256), default="")
+    last_modified: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class CollectorRun(Base):
     __tablename__ = "collector_runs"
     __table_args__ = (Index("ix_runs_source_started", "source", "started_at"),)

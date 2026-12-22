@@ -218,6 +218,38 @@ def close_missing(source: str, run_started_at) -> int:
     return closed
 
 
+def touch_verified(source: str) -> int:
+    """The source said "not modified": its open items are still listed."""
+    from sqlalchemy import update
+
+    with session_scope() as db:
+        result = db.execute(
+            update(Event)
+            .where(Event.source == source, Event.closed_at.is_(None))
+            .values(last_verified_at=now_utc())
+        )
+        return result.rowcount or 0
+
+
+def load_validators() -> dict[str, tuple[str, str]]:
+    from ..core.models import SourceCursor
+
+    with session_scope() as db:
+        return {c.request_key: (c.etag, c.last_modified) for c in db.scalars(select(SourceCursor))}
+
+
+def save_validators(validators: dict[str, tuple[str, str]]) -> None:
+    from ..core.models import SourceCursor
+
+    with session_scope() as db:
+        for key, (etag, modified) in validators.items():
+            cursor = db.get(SourceCursor, key[:1024])
+            if cursor is None:
+                db.add(SourceCursor(request_key=key[:1024], etag=etag, last_modified=modified))
+            elif (cursor.etag, cursor.last_modified) != (etag, modified):
+                cursor.etag, cursor.last_modified, cursor.updated_at = etag, modified, now_utc()
+
+
 def record_run(source: str, started_at, found: int, inserted: int, error: str | None = None) -> None:
     with session_scope() as db:
         db.add(
