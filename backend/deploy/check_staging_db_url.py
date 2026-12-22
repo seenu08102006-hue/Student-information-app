@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ai_staging import POOL, REF, classify_db_error  # noqa: E402
+from ai_staging import CA_FILE, POOL, REF, classify_db_error  # noqa: E402
 
 REPO = "seenu08102006-hue/Student-information-app"
 
@@ -77,7 +77,7 @@ def test_connection(url: str) -> list[str]:
             "backend\\.pgvenv\\Scripts\\python.exe instead of python."
         ]
     findings = []
-    for mode, extra in (("require", {}), ("verify-full", {"sslrootcert": "system"})):
+    for mode, extra in (("require", {}), ("verify-full", {"sslrootcert": str(CA_FILE)})):
         try:
             with psycopg.connect(url, sslmode=mode, connect_timeout=12, **extra) as conn:
                 conn.execute("select 1")

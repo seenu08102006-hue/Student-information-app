@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,12 @@ REF = "kgnbwbhbzekguccyerdl"
 BRANCH = "refs/heads/feat/personal-ai-assistant"
 URL = f"https://{REF}.supabase.co"
 POOL = "aws-1-eu-west-1.pooler.supabase.com"
+# Supabase's database servers present a chain that ends in their own root, which
+# no public certificate list contains. This is Supabase's published "Supabase
+# Root 2021 CA" (public, not a secret); its hash is pinned so a changed file is
+# refused.
+CA_FILE = Path(__file__).with_name("supabase-root-ca-2021.crt")
+CA_SHA256 = "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7"
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 FEATURES = (
     "ai_assistant", "ai_goal_generation", "ai_quiz_generation",
@@ -96,6 +103,8 @@ def validate(env):
             and not db.fragment and set(query) == {"sslmode"}
             and query["sslmode"] in (["require"], ["verify-full"]),
             "Use the designated staging session pooler with TLS")
+    require(CA_FILE.is_file() and hashlib.sha256(CA_FILE.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == CA_SHA256,
+            "The pinned Supabase certificate file is missing or changed")
     # Ignore connection-string options entirely; reconstruct connection settings.
     uid = env.get("STAGING_AI_TEST_USER", "").strip()
     try:
@@ -105,7 +114,7 @@ def validate(env):
     return {
         "host": POOL, "port": 5432, "dbname": "postgres", "user": db.username,
         "password": unquote(db.password), "sslmode": "verify-full",
-        "sslrootcert": "/etc/ssl/certs/ca-certificates.crt", "connect_timeout": 12,
+        "sslrootcert": str(CA_FILE), "connect_timeout": 12,
     }, uid
 
 

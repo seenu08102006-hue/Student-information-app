@@ -1,10 +1,12 @@
 """No network, secrets or live database used by deployment-guard tests."""
 import base64
 import json
+import hashlib
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from ai_staging import BRANCH, POOL, REF, URL, Hold, validate, guard_database
+from ai_staging import BRANCH, CA_FILE, CA_SHA256, POOL, REF, URL, Hold, validate, guard_database
 
 
 def base_config():
@@ -20,6 +22,18 @@ def base_config():
     }
 
 
+class PinnedCertificateTests(unittest.TestCase):
+    def test_the_supabase_root_certificate_is_the_pinned_one(self):
+        data = CA_FILE.read_bytes().replace(b"\r\n", b"\n")
+        self.assertTrue(data.startswith(b"-----BEGIN CERTIFICATE-----"))
+        self.assertEqual(hashlib.sha256(data).hexdigest(), CA_SHA256)
+
+    def test_a_changed_or_missing_certificate_holds_the_deployment(self):
+        with patch("ai_staging.CA_SHA256", "0" * 64):
+            with self.assertRaises(Hold):
+                validate(base_config())
+
+
 class ValidateTests(unittest.TestCase):
     def test_valid_staging_tls_and_password_encoding(self):
         params, uid = validate(base_config())
@@ -27,6 +41,7 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(params["password"], "synthetic@password")
         self.assertEqual(params["host"], POOL)
         self.assertEqual(params["sslmode"], "verify-full")
+        self.assertEqual(Path(params["sslrootcert"]), CA_FILE)
 
     def test_explicit_test_user(self):
         config = base_config()
