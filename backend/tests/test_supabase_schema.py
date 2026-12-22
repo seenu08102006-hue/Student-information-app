@@ -37,7 +37,7 @@ EVENT_KEYS = {
     "category", "category_label", "domains", "domain_labels", "organizer",
     "location", "mode", "prize", "eligibility", "verified", "verification_note",
     "deadline", "starts_at", "published_at", "first_seen_at", "bookmarked", "score",
-    "updated_at", "last_verified_at",
+    "updated_at", "last_verified_at", "closed_at", "status",
 }
 USER_KEYS = {
     "id", "email", "name", "institution", "graduation_year", "domains", "categories",
@@ -1035,3 +1035,37 @@ def test_students_can_report_a_link_privately_and_within_limits(conn):
         _as(conn, a, "select public.sp_report_event(%s, 'incorrect_info')", (event,))
     with pytest.raises(errors.ProgramLimitExceeded):
         _as(conn, a, "select public.sp_report_event(%s, 'incorrect_info')", (many[19],))
+
+
+def test_lifecycle_status_and_discovery_visibility(conn):
+    def status(event_id):
+        return conn.execute(
+            "select public.sp_event_status(e) from public.events e where id = %s", (event_id,)
+        ).fetchone()[0]
+
+    open_ = _event(conn, "Sample open hackathon", "hackathon", ["ai"], deadline_in_days=20)
+    soon = _event(conn, "Sample closing hackathon", "hackathon", ["ai"], deadline_in_days=1)
+    past = _event(conn, "Sample past hackathon", "hackathon", ["ai"], deadline_in_days=-1)
+    news = _event(conn, "Sample article", "news", ["ai"])
+    closed = _event(conn, "Sample filled internship", "internship", ["ai"])
+    conn.execute("update public.events set closed_at = now() where id = %s", (closed,))
+    cancelled = _event(conn, "Sample cancelled workshop", "workshop", ["ai"], deadline_in_days=10)
+    conn.execute("update public.events set lifecycle_override = 'cancelled' where id = %s", (cancelled,))
+    old_listed = _event(conn, "Sample long-open internship", "internship", ["ai"], days_old=300)
+    conn.execute("update public.events set last_verified_at = now() where id = %s", (old_listed,))
+    old_gone = _event(conn, "Sample stale internship", "internship", ["ai"], days_old=300)
+
+    assert status(open_) == "registration_open"
+    assert status(soon) == "closing_soon"
+    assert status(past) == "registration_closed"
+    assert status(news) == "published"
+    assert status(closed) == "registration_closed"
+    assert status(cancelled) == "cancelled"
+
+    visible = {r[0] for r in conn.execute("select id from public.sp_recent_events()").fetchall()}
+    assert {open_, soon, news, old_listed} <= visible
+    assert closed not in visible and cancelled not in visible and old_gone not in visible
+
+    user = _signup(conn, "life@example.com")
+    shown = _as(conn, user, "select public.sp_event(%s)", (open_,))
+    assert shown["status"] == "registration_open" and "closed_at" in shown

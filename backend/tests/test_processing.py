@@ -14,7 +14,7 @@ from app.processing.classifier import classify_category, classify_domains, conte
 from app.processing.extract import (
     date_range_end, find_deadline, find_eligibility, parse_datetime, short_summary,
 )
-from app.processing.ingest import has_succeeded_before, ingest_items, record_run
+from app.processing.ingest import close_missing, has_succeeded_before, ingest_items, record_run
 from app.processing.verify import host_matches, registrable_domain, verify
 from app.services.pipeline import Batch, Pipeline
 
@@ -244,3 +244,38 @@ def test_another_source_cannot_rewrite_an_item(db):
     with session_scope() as s:
         assert s.scalars(select(Event)).one().prize == "$500"
     assert stats["updated"] == 0
+
+
+
+def test_a_posting_missing_from_a_complete_listing_is_closed_and_can_reopen(db):
+    from datetime import timedelta
+
+    from app.core.db import now_utc
+
+    a = RawItem(title="Data Intern", url="https://example.com/jobs/a", external_id="b:1", category_hint="internship")
+    b = RawItem(title="Design Intern", url="https://example.com/jobs/b", external_id="b:2", category_hint="internship")
+    ingest_items("greenhouse_sample", [a, b], ("example.com",))
+    run_started = now_utc() + timedelta(seconds=1)
+    # The next run lists only "a"; "b" was filled.
+    with session_scope() as s:
+        s.execute(Event.__table__.update().values(last_verified_at=run_started - timedelta(hours=1)))
+    import time; time.sleep(1.1)
+    ingest_items("greenhouse_sample", [a], ("example.com",))
+    assert close_missing("greenhouse_sample", run_started) == 1
+    with session_scope() as s:
+        state = {e.title: e.closed_at for e in s.scalars(select(Event))}
+    assert state["Data Intern"] is None and state["Design Intern"] is not None
+    # Listed again later: reopened, same row.
+    ingest_items("greenhouse_sample", [b], ("example.com",))
+    with session_scope() as s:
+        assert s.scalars(select(Event).where(Event.title == "Design Intern")).one().closed_at is None
+
+
+def test_news_and_papers_are_never_closed_by_listing(db):
+    from datetime import timedelta
+
+    from app.core.db import now_utc
+
+    item = RawItem(title="Sample article", url="https://example.com/n/1", category_hint="news")
+    ingest_items("sample_feed", [item], ("example.com",))
+    assert close_missing("sample_feed", now_utc() + timedelta(hours=1)) == 0

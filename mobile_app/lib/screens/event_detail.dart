@@ -246,11 +246,15 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (action.closed)
+                      if (action.closed || event.status == 'postponed')
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Text(
-                            'Registration closed. The official page may still have details.',
+                            event.status == 'cancelled'
+                                ? 'This was cancelled. The official page may have details.'
+                                : event.status == 'postponed'
+                                ? 'Postponed. Check the official page for new dates.'
+                                : 'Registration closed. The official page may still have details.',
                             style: AppText.caption.copyWith(color: AppColors.textSecondary),
                             textAlign: TextAlign.center,
                           ),
@@ -279,7 +283,15 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
   Widget _body(Event event) {
     final accent = AppColors.forCategory(event.category);
     final freshness = freshnessLine(event);
+    final lifecycle = statusLabel(event);
     final facts = <({IconData icon, String label, String value, Color? color})>[
+      if (lifecycle.isNotEmpty)
+        (
+          icon: Icons.flag_outlined,
+          label: 'Status',
+          value: lifecycle,
+          color: null,
+        ),
       if (freshness.isNotEmpty)
         (
           icon: Icons.update_rounded,

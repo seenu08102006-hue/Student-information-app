@@ -160,6 +160,26 @@ begin
 end
 $$;
 
+-- Where an item is in its life, worked out from stored facts. Papers and
+-- news are simply "published". An override set by an administrator or a
+-- verified organizer (postponed, cancelled, under review) wins.
+create or replace function public.sp_event_status(e public.events)
+returns text language sql stable set search_path = public, pg_temp as $$
+    select case
+        when e.lifecycle_override in ('postponed', 'cancelled', 'under_review') then e.lifecycle_override
+        when e.category in ('news', 'research') then 'published'
+        when e.closed_at is not null then 'registration_closed'
+        when e.starts_at is not null and e.starts_at <= now()
+             and (e.deadline is null or e.deadline <= now())
+            then case when e.starts_at > now() - interval '1 day' then 'ongoing' else 'completed' end
+        when e.deadline is not null and e.deadline <= now() then 'registration_closed'
+        when e.deadline is not null and e.deadline <= now() + interval '3 days' then 'closing_soon'
+        when e.deadline is not null then 'registration_open'
+        when e.starts_at is not null and e.starts_at > now() then 'upcoming'
+        else 'open'
+    end
+$$;
+
 create or replace function public.sp_event_json(
     e public.events, p_bookmarked boolean, p_score numeric)
 returns jsonb language sql stable set search_path = public, pg_temp as $$
@@ -196,6 +216,8 @@ returns jsonb language sql stable set search_path = public, pg_temp as $$
         'first_seen_at', coalesce(public.sp_iso(e.first_seen_at), ''),
         'updated_at', public.sp_iso(e.updated_at),
         'last_verified_at', public.sp_iso(e.last_verified_at),
+        'closed_at', public.sp_iso(e.closed_at),
+        'status', public.sp_event_status(e),
         'bookmarked', coalesce(p_bookmarked, false),
         'score', p_score
     )
@@ -290,9 +312,14 @@ create or replace function public.sp_recent_events()
 returns setof public.events language sql stable set search_path = public, pg_temp as $$
     select e.* from public.events e
     where e.active
+      and e.closed_at is null
+      and e.lifecycle_override <> 'cancelled'
       and (coalesce(e.published_at, e.first_seen_at)
                >= now() - make_interval(days => public.sp_setting_int('feed_max_age_days', 120))
-           or e.deadline >= now())
+           or e.deadline >= now()
+           -- Still listed at its source (an open job posting from months ago).
+           or (e.category not in ('news', 'research')
+               and e.last_verified_at >= now() - interval '2 days'))
 $$;
 
 -- ---------------------------------------------------------------------------

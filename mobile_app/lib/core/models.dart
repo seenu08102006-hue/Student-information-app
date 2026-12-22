@@ -43,6 +43,7 @@ class Event {
     this.score,
     this.updatedAt,
     this.lastVerifiedAt,
+    this.status = '',
   });
 
   final int id;
@@ -81,6 +82,11 @@ class Event {
   /// When a collection last confirmed the item still exists at its source.
   final String? lastVerifiedAt;
 
+  /// Lifecycle from the server: registration_open, closing_soon,
+  /// registration_closed, upcoming, ongoing, completed, postponed,
+  /// cancelled, under_review, open or published. Empty from older servers.
+  final String status;
+
   factory Event.fromJson(Map<String, dynamic> json) => Event(
         id: json['id'] as int,
         title: (json['title'] ?? '') as String,
@@ -109,6 +115,7 @@ class Event {
         score: (json['score'] as num?)?.toDouble(),
         updatedAt: json['updated_at'] as String?,
         lastVerifiedAt: json['last_verified_at'] as String?,
+        status: (json['status'] ?? '') as String,
       );
 
   Event copyWith({bool? bookmarked}) => Event(
@@ -138,6 +145,7 @@ class Event {
         score: score,
         updatedAt: updatedAt,
         lastVerifiedAt: lastVerifiedAt,
+        status: status,
       );
 
   DateTime? get deadlineTime =>

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..collectors.base import RawItem
-from ..processing.ingest import has_succeeded_before, ingest_items, record_run
+from ..processing.ingest import close_missing, has_succeeded_before, ingest_items, record_run
 from .push import notify_new_events
 
 log = logging.getLogger("studentpulse.pipeline")
@@ -31,6 +31,7 @@ class Batch:
     trusted_hosts: tuple[str, ...]
     started_at: datetime
     done: asyncio.Future = field(repr=False, default=None)  # (found, inserted)
+    complete_listing: bool = False
 
 
 def process_batch(batch: Batch) -> tuple[int, int]:
@@ -38,6 +39,10 @@ def process_batch(batch: Batch) -> tuple[int, int]:
     warmed_up = has_succeeded_before(batch.source)
     found, new_ids = ingest_items(batch.source, batch.items, batch.trusted_hosts)
     record_run(batch.source, batch.started_at, found, len(new_ids))
+    # Only a successful fetch that returned items may close missing ones:
+    # an empty or failed response must never close a whole category.
+    if batch.complete_listing and found > 0:
+        close_missing(batch.source, batch.started_at)
     # Never notify about a source's first fill of an empty table.
     if new_ids and warmed_up:
         notify_new_events(new_ids)

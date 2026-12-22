@@ -3,10 +3,11 @@ import 'package:studentpulse/core/actions.dart';
 import 'package:studentpulse/core/models.dart';
 
 Event _event(String category, {bool verified = true, String? deadline, String? published,
-    String? updated, String? checked}) => Event.fromJson({
+    String? updated, String? checked, String status = ''}) => Event.fromJson({
   'id': 1, 'title': 'Sample', 'url': 'https://example.com/a', 'category': category,
   'first_seen_at': '2026-12-22T09:00:00Z', 'verified': verified, 'deadline': deadline,
   'published_at': published, 'updated_at': updated, 'last_verified_at': checked,
+  'status': status,
 });
 
 void main() {
@@ -49,5 +50,15 @@ void main() {
     final e = _event('hackathon', published: '2026-12-20T10:00:00Z',
         updated: '2026-12-22T09:30:00Z', checked: '2026-12-22T09:50:00Z');
     expect(freshnessLine(e, now: now), 'Published 2 d ago · Updated 30 min ago · Last checked 10 min ago');
+  });
+
+  test('server status closes, pauses and labels items', () {
+    expect(officialAction(_event('internship', status: 'registration_closed'), now: now).closed, isTrue);
+    expect(officialAction(_event('workshop', status: 'cancelled'), now: now).closed, isTrue);
+    final postponed = officialAction(_event('hackathon', status: 'postponed'), now: now);
+    expect(postponed.closed, isFalse);
+    expect(postponed.label, 'View official details');
+    expect(statusLabel(_event('hackathon', status: 'closing_soon')), 'Closing soon');
+    expect(statusLabel(_event('news', status: 'published')), '');
   });
 }

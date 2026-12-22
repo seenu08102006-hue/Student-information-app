@@ -129,6 +129,9 @@ class Collector:
     website_url: str = ""
     collection_tier: int = 3
     attribution: str = ""
+    # True when the endpoint lists every open item (an employer's job board):
+    # an item missing from a successful, non-empty fetch has closed.
+    complete_listing: bool = False
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
         raise NotImplementedError
@@ -152,6 +155,7 @@ class Collector:
             "collection_tier": self.collection_tier,
             "min_interval_seconds": max(15, int(self.interval_seconds)),
             "attribution": self.attribution,
+            "complete_listing": self.complete_listing,
         }
 
 

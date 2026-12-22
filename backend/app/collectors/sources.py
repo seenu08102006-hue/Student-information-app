@@ -353,6 +353,7 @@ def is_internship(*texts: str) -> bool:
 
 class GreenhouseCollector(Collector):
     source_type = "api"
+    complete_listing = True
     categories = ("internship",)
     collection_tier = 3
     interval_seconds = 3600
@@ -396,6 +397,7 @@ class GreenhouseCollector(Collector):
 
 class LeverCollector(Collector):
     source_type = "api"
+    complete_listing = True
     categories = ("internship",)
     collection_tier = 3
     interval_seconds = 3600

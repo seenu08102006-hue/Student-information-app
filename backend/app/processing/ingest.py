@@ -71,6 +71,10 @@ def refresh_existing(existing: Event, fresh: Event, now) -> bool:
         if _plain(new) != _plain(getattr(existing, name)):
             setattr(existing, name, new)
             changed = True
+    if existing.closed_at is not None:
+        # Listed again: the source reopened it.
+        existing.closed_at = None
+        changed = True
     existing.last_verified_at = now
     existing.version_hash = version_hash(existing)
     if changed:
@@ -187,6 +191,31 @@ def ingest_items(
     if stats is not None:
         stats["updated"] = updated
     return len(items), new_ids
+
+
+def close_missing(source: str, run_started_at) -> int:
+    """Close this source's open items that a complete listing no longer shows.
+
+    Items confirmed during this run carry a last_verified_at after the run
+    started; anything older is no longer listed (a filled job, a closed call).
+    """
+    from sqlalchemy import update
+
+    with session_scope() as db:
+        result = db.execute(
+            update(Event)
+            .where(
+                Event.source == source,
+                Event.closed_at.is_(None),
+                Event.category.in_(OPPORTUNITY_CATEGORIES),
+                (Event.last_verified_at.is_(None)) | (Event.last_verified_at < run_started_at),
+            )
+            .values(closed_at=now_utc())
+        )
+        closed = result.rowcount or 0
+    if closed:
+        log.info("%s: %d no longer listed, marked closed", source, closed)
+    return closed
 
 
 def record_run(source: str, started_at, found: int, inserted: int, error: str | None = None) -> None:

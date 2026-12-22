@@ -77,7 +77,8 @@ class Scheduler:
         # Hand off to the processing queue: classify, verify, store, notify.
         try:
             found, inserted = await pipeline.submit(
-                Batch(collector.name, items, collector.trusted_hosts, started)
+                Batch(collector.name, items, collector.trusted_hosts, started,
+                      complete_listing=collector.complete_listing)
             )
         except Exception as exc:  # noqa: BLE001
             log.exception("%s processing failed", collector.name)

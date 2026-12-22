@@ -22,6 +22,7 @@ create table if not exists public.sp_sources (
                                      'unsupported', 'unavailable')),
     permission_note      text not null default '',
     attribution          text not null default '',
+    complete_listing     boolean not null default false,
     enabled              boolean not null default true,
     adapter_version      text not null default '1',
     last_attempt_at      timestamptz,
@@ -37,6 +38,7 @@ create table if not exists public.sp_sources (
     check (endpoint_url = '' or endpoint_url ~ '^https://')
 );
 
+alter table public.sp_sources add column if not exists complete_listing boolean not null default false;
 alter table public.sp_sources enable row level security;
 revoke all on public.sp_sources from public, anon, authenticated;
 
@@ -107,11 +109,9 @@ begin
         select s.* from public.sp_sources s
         where s.enabled and s.permission_status = 'permitted'
     ), visible as (
+        -- Same rule as the feed itself.
         select e.category, count(*) as n
-        from public.events e
-        where e.active
-          and coalesce(e.published_at, e.first_seen_at)
-              >= now() - make_interval(days => public.sp_setting_int('feed_max_age_days', 120))
+        from public.sp_recent_events() e
         group by e.category
     )
     select coalesce(jsonb_agg(jsonb_build_object(

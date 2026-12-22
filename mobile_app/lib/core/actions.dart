@@ -8,13 +8,16 @@ const registrationCategories = {
 /// The main button on an opportunity: what it says and whether registration
 /// is known to be closed. The button always opens the stored official link;
 /// it never fills in or submits anything.
+/// Statuses in which nobody can register any more.
+const closedStatuses = {'registration_closed', 'completed', 'cancelled'};
+
 ({String label, bool closed}) officialAction(Event event, {DateTime? now}) {
   final due = event.deadlineTime;
   final closed = registrationCategories.contains(event.category) &&
-      due != null &&
-      due.isBefore(now ?? DateTime.now());
-  // A closed or unconfirmed link only offers the details, never "Apply".
-  if (closed || !event.verified) {
+      (closedStatuses.contains(event.status) ||
+          (due != null && due.isBefore(now ?? DateTime.now())));
+  // A closed, paused or unconfirmed item only offers the details, never "Apply".
+  if (closed || !event.verified || event.status == 'postponed' || event.status == 'under_review') {
     return (label: 'View official details', closed: closed);
   }
   final label = switch (event.category) {
@@ -61,3 +64,17 @@ String _ago(DateTime then, DateTime now) {
   if (d.inHours < 24) return '${d.inHours} h ago';
   return '${d.inDays} d ago';
 }
+
+/// A short label for the item's lifecycle, or '' when there is nothing to
+/// say beyond the deadline badge.
+String statusLabel(Event event) => switch (event.status) {
+      'closing_soon' => 'Closing soon',
+      'registration_closed' => 'Registration closed',
+      'ongoing' => 'Happening now',
+      'completed' => 'Completed',
+      'postponed' => 'Postponed',
+      'cancelled' => 'Cancelled',
+      'under_review' => 'Under review',
+      'upcoming' => 'Upcoming',
+      _ => '',
+    };

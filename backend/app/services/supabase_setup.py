@@ -95,16 +95,18 @@ def _sync_registry(conn) -> None:
             """
             insert into public.sp_sources
                 (id, name, website_url, source_type, categories, endpoint_url, trusted_hosts,
-                 collection_tier, min_interval_seconds, attribution)
+                 collection_tier, min_interval_seconds, attribution, complete_listing)
             values (:id, :name, :website_url, :source_type, :categories, :endpoint_url,
-                    :trusted_hosts, :collection_tier, :min_interval_seconds, :attribution)
+                    :trusted_hosts, :collection_tier, :min_interval_seconds, :attribution,
+                    :complete_listing)
             on conflict (id) do update set
                 name = excluded.name, website_url = excluded.website_url,
                 source_type = excluded.source_type, categories = excluded.categories,
                 endpoint_url = excluded.endpoint_url, trusted_hosts = excluded.trusted_hosts,
                 collection_tier = excluded.collection_tier,
                 min_interval_seconds = excluded.min_interval_seconds,
-                attribution = excluded.attribution, updated_at = now()
+                attribution = excluded.attribution,
+                complete_listing = excluded.complete_listing, updated_at = now()
             """
         ),
         rows,

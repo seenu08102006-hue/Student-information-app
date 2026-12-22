@@ -171,6 +171,11 @@ class Event(Base):
     version_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")
     updated_at: Mapped[datetime | None] = mapped_column(nullable=True)
     last_verified_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # Lifecycle. closed_at: the source stopped listing it (a filled job, a
+    # closed call). lifecycle_override: set by an administrator or a verified
+    # organizer: "postponed", "cancelled" or "under_review"; empty otherwise.
+    closed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    lifecycle_override: Mapped[str] = mapped_column(String(20), default="", server_default="")
 
     domain_links: Mapped[list[EventDomain]] = relationship(
         back_populates="event",
