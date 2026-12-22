@@ -64,3 +64,19 @@ def test_password_symbols_must_be_encoded_and_messages_never_echo_it():
     assert found and not guard_accepts(bad)
     assert all("Pa#ss1234word" not in line and "Pass1234word" not in line for line in found)
     assert check.problems(GOOD.replace("Pass1234word", "Pa%23ss1234word")) == []
+
+
+def test_connection_failures_get_a_fixed_reason_and_never_echo_the_message():
+    secret = "hunter2-private"
+    cases = {
+        f'FATAL: password authentication failed for user "x" {secret}': "user name or password",
+        "FATAL: Tenant or user not found": "project or its region",
+        "SSL error: certificate verify failed": "certificate",
+        "connection timeout expired": "timed out",
+        "could not translate host name": "server name",
+        "weird unknown failure": "unclassified",
+    }
+    for message, word in cases.items():
+        reason = ai_staging.classify_db_error(Exception(message))
+        assert word in reason, message
+        assert secret not in reason

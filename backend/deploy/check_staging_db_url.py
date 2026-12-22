@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ai_staging import POOL, REF  # noqa: E402
+from ai_staging import POOL, REF, classify_db_error  # noqa: E402
 
 REPO = "seenu08102006-hue/Student-information-app"
 
@@ -67,6 +67,26 @@ def problems(url: str) -> list[str]:
     return out
 
 
+def test_connection(url: str) -> list[str]:
+    """Try the database the way the deployment will. Returns plain findings."""
+    try:
+        import psycopg
+    except ImportError:
+        return [
+            "The connection test needs psycopg. Run this checker with "
+            "backend\\.pgvenv\\Scripts\\python.exe instead of python."
+        ]
+    findings = []
+    for mode, extra in (("require", {}), ("verify-full", {"sslrootcert": "system"})):
+        try:
+            with psycopg.connect(url, sslmode=mode, connect_timeout=12, **extra) as conn:
+                conn.execute("select 1")
+            findings.append(f"sslmode={mode}: connected.")
+        except Exception as error:  # noqa: BLE001 - classified, never echoed
+            findings.append(f"sslmode={mode}: failed, {classify_db_error(error)}.")
+    return findings
+
+
 def save_secret(url: str) -> bool:
     handle, name = tempfile.mkstemp(suffix=".env")
     os.close(handle)
@@ -92,6 +112,9 @@ def main() -> int:
             print(" -", line)
         return 1
     print("OK: this address passes the guard's checks.")
+    if input("Also test the database connection now? (y/n): ").strip().lower() == "y":
+        for line in test_connection(url):
+            print(" -", line)
     if input("Save it as the GitHub secret STAGING_DATABASE_URL now? (y/n): ").strip().lower() != "y":
         return 0
     if save_secret(url):

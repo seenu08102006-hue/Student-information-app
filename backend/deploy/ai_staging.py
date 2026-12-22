@@ -40,6 +40,30 @@ class Hold(RuntimeError):
     pass
 
 
+_DB_REASONS = (
+    ("password authentication failed", "the database rejected the user name or password"),
+    ("tenant or user not found", "the pooler does not recognise this project or its region"),
+    ("certificate verify failed", "the TLS certificate could not be verified"),
+    ("certificate", "the TLS certificate could not be verified"),
+    ("timeout expired", "the connection timed out"),
+    ("timed out", "the connection timed out"),
+    ("could not translate host name", "the server name was not found"),
+    ("name or service not known", "the server name was not found"),
+    ("connection refused", "the server refused the connection"),
+    ("ssl", "the TLS settings were rejected"),
+)
+
+
+def classify_db_error(exc):
+    """A fixed phrase for a connection failure. The raw message may contain
+    private values, so it is never returned or printed."""
+    text = str(exc).lower()
+    for needle, reason in _DB_REASONS:
+        if needle in text:
+            return reason
+    return "unclassified connection problem"
+
+
 def require(condition, reason):
     if not condition:
         raise Hold(reason)
@@ -233,7 +257,9 @@ def main():
         sys.exit(1)
     except Exception as exc:
         # Exceptions may contain credentials or private database values.
-        print(f"Staging held: {type(exc).__name__}; inspect privately, no sensitive details logged.", file=sys.stderr)
+        reason = classify_db_error(exc) if type(exc).__name__ == "OperationalError" else None
+        detail = f" ({reason})" if reason else ""
+        print(f"Staging held: {type(exc).__name__}{detail}; inspect privately, no sensitive details logged.", file=sys.stderr)
         sys.exit(1)
 
 
