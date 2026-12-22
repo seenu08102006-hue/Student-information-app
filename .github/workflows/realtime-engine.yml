@@ -108,6 +108,14 @@ jobs:
         run: |
           supabase functions deploy publisher-webhook --project-ref kgnbwbhbzekguccyerdl --no-verify-jwt --use-api --yes
           supabase functions deploy websub --project-ref kgnbwbhbzekguccyerdl --no-verify-jwt --use-api --yes
+      # Realtime keeps the daily partitions that database broadcasts need
+      # only for projects with connected clients: join a public, empty
+      # channel once so they exist before anything is broadcast.
+      - name: Keep Realtime ready for broadcasts
+        env:
+          SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+        run: python -m app.cli realtime-keepalive
       - name: Collect real public data, no schema changes
         run: python -m app.cli collect-once --skip-schema
       # After collection, so a failed test never leaves staging without data.

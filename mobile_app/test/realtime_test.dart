@@ -17,9 +17,13 @@ class _FakeSocket implements RealtimeSocket {
   @override
   Future<void> close() async => closed = true;
 
-  void reply(String topic, String status) => incoming.add(jsonEncode({
-        'topic': topic, 'event': 'phx_reply', 'payload': {'status': status, 'response': {}}, 'ref': '1',
-      }));
+  /// The server's answer to the latest join on [topic] (same ref, as Phoenix does).
+  void reply(String topic, String status, {Map<String, dynamic> response = const {}}) {
+    final join = sent.lastWhere((m) => m['event'] == 'phx_join' && m['topic'] == topic);
+    incoming.add(jsonEncode({
+      'topic': topic, 'event': 'phx_reply', 'payload': {'status': status, 'response': response}, 'ref': join['ref'],
+    }));
+  }
   void broadcast(Map<String, dynamic> body) => incoming.add(jsonEncode({
         'topic': 'realtime:opportunities', 'event': 'broadcast',
         'payload': {'type': 'broadcast', 'event': 'opportunities_changed', 'payload': body}, 'ref': null,
@@ -117,5 +121,67 @@ void main() {
     expect(container.read(liveFeedProvider).hasNews, isFalse);
     feed.apply(const OpportunityUpdate(kind: 'resync'));
     expect(container.read(liveFeedProvider).bannerText, 'New updates available');
+  });
+
+  test('a join refused for a missing partition warms up on a public channel and joins again', () async {
+    final sockets = <_FakeSocket>[];
+    var tokens = 0;
+    final client = RealtimeClient(
+      baseUrl: 'https://abc.supabase.co',
+      anonKey: 'k',
+      accessToken: () async => 'jwt-${++tokens}',
+      rejoinBase: const Duration(milliseconds: 10),
+      connect: (uri) async {
+        final s = _FakeSocket();
+        sockets.add(s);
+        return s;
+      },
+    );
+    final updates = <OpportunityUpdate>[];
+    client.updates.listen(updates.add);
+    await client.start();
+    sockets.single.reply('realtime:opportunities', 'error',
+        response: {'reason': 'MissingPartition: Realtime was unable to find the expected messages partition'});
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final sent = sockets.single.sent;
+    final warmup = sent.firstWhere((m) => m['topic'] == RealtimeClient.warmupTopic);
+    expect(warmup['event'], 'phx_join');
+    expect(warmup['payload']['config']['private'], isFalse);
+    expect(warmup['payload'].containsKey('access_token'), isFalse);
+    final joins = sent.where((m) => m['topic'] == 'realtime:opportunities' && m['event'] == 'phx_join').toList();
+    expect(joins, hasLength(2));
+    expect(joins.last['payload']['access_token'], 'jwt-2'); // joined again with a fresh token
+    expect(joins.last['join_ref'], joins.last['ref']);
+    sockets.single.reply('realtime:opportunities', 'ok');
+    sockets.single.broadcast({'kind': 'insert', 'ids': [3], 'categories': ['quiz'], 'at': 'x'});
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(updates.map((u) => u.kind), ['insert']); // first successful join: no resync
+    await client.dispose();
+  });
+
+  test('other refusals rejoin without a warm-up, and five refusals start a new connection', () async {
+    final sockets = <_FakeSocket>[];
+    final client = RealtimeClient(
+      baseUrl: 'https://abc.supabase.co',
+      anonKey: 'k',
+      accessToken: () async => 'jwt',
+      rejoinBase: const Duration(milliseconds: 5),
+      maxBackoff: const Duration(seconds: 1),
+      connect: (uri) async {
+        final s = _FakeSocket();
+        sockets.add(s);
+        return s;
+      },
+    );
+    await client.start();
+    for (var i = 0; i < 6; i++) {
+      sockets.first.reply('realtime:opportunities', 'error', response: {'reason': 'Unauthorized'});
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    }
+    expect(sockets.first.sent.where((m) => m['topic'] == RealtimeClient.warmupTopic), isEmpty);
+    expect(sockets.first.closed, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(sockets.length, 2); // reconnected after the backoff
+    await client.dispose();
   });
 }

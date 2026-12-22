@@ -58,6 +58,7 @@ class RealtimeClient {
     Future<RealtimeSocket> Function(Uri uri)? connect,
     this.heartbeat = const Duration(seconds: 25),
     this.maxBackoff = const Duration(seconds: 30),
+    this.rejoinBase = const Duration(seconds: 2),
   }) : _connect = connect ?? _connectIo;
 
   final String baseUrl;
@@ -68,11 +69,23 @@ class RealtimeClient {
   final Duration heartbeat;
   final Duration maxBackoff;
 
+  /// First wait before joining again after a refused join (grows each time).
+  final Duration rejoinBase;
+
+  /// A public, empty channel. Supabase creates the daily partitions that
+  /// database broadcasts are stored in only when a client joins a channel;
+  /// a private join cannot do that (its permission check needs a partition),
+  /// so after a "MissingPartition" refusal the client joins this one first.
+  static const warmupTopic = 'realtime:studentsphere-keepalive';
+
   final _updates = StreamController<OpportunityUpdate>.broadcast();
   RealtimeSocket? _socket;
   StreamSubscription<dynamic>? _listening;
   Timer? _beat;
   Timer? _retry;
+  Timer? _rejoin;
+  int _refusals = 0;
+  String _joinRef = '1';
   int _ref = 0;
   int _attempt = 0;
   bool _running = false;
@@ -139,14 +152,7 @@ class RealtimeClient {
         onDone: _lost,
         cancelOnError: true,
       );
-      _push(_channel, 'phx_join', {
-        'config': {
-          'broadcast': {'self': false, 'ack': false},
-          'presence': {'key': ''},
-          'private': true,
-        },
-        'access_token': token,
-      });
+      _join(token);
       _beat?.cancel();
       _beat = Timer.periodic(heartbeat, (_) => _push('phoenix', 'heartbeat', const {}));
     } catch (_) {
@@ -164,8 +170,13 @@ class RealtimeClient {
     final event = message['event'];
     final payload = message['payload'];
     if (event == 'phx_reply' && message['topic'] == _channel && payload is Map) {
-      if (payload['status'] == 'ok') {
+      if (payload['status'] != 'ok') {
+        if (message['ref'] == _joinRef) _refused('${payload['response'] ?? ''}');
+        return;
+      }
+      if (message['ref'] == _joinRef) {
         _attempt = 0;
+        _refusals = 0;
         // After a reconnect, changes may have been missed: ask screens to
         // check once, instead of replaying anything.
         if (_joinedOnce) _updates.add(const OpportunityUpdate(kind: 'resync'));
@@ -180,7 +191,47 @@ class RealtimeClient {
       }
       return;
     }
-    if (event == 'phx_error' || event == 'phx_close') _lost();
+    if ((event == 'phx_error' || event == 'phx_close') && message['topic'] == _channel) _lost();
+  }
+
+  void _join(String token) {
+    _joinRef = '${_ref + 1}';
+    _push(_channel, 'phx_join', {
+      'config': {
+        'broadcast': {'self': false, 'ack': false},
+        'presence': {'key': ''},
+        'private': true,
+      },
+      'access_token': token,
+    });
+  }
+
+  /// The server refused the join. A missing message partition is fixed by
+  /// joining a public channel first; anything else (an expired token) by a
+  /// fresh token. Either way join again after a growing pause, and after
+  /// five refusals start over with a new connection.
+  void _refused(String reason) {
+    _refusals++;
+    if (_refusals > 5) {
+      _lost();
+      return;
+    }
+    if (reason.contains('MissingPartition')) {
+      _push(warmupTopic, 'phx_join', {
+        'config': {
+          'broadcast': {'self': false, 'ack': false},
+          'presence': {'key': ''},
+          'private': false,
+        },
+      });
+    }
+    _rejoin?.cancel();
+    _rejoin = Timer(rejoinBase * _refusals, () async {
+      final token = await accessToken();
+      if (!_running || _socket == null || token == null || token.isEmpty) return;
+      _lastToken = token;
+      _join(token);
+    });
   }
 
   void _push(String topic, String event, Map<String, dynamic> payload) {
@@ -190,7 +241,7 @@ class RealtimeClient {
       'event': event,
       'payload': payload,
       'ref': ref,
-      if (topic == _channel) 'join_ref': '1',
+      if (topic == _channel) 'join_ref': _joinRef,
     }));
   }
 
@@ -202,6 +253,8 @@ class RealtimeClient {
   Future<void> _drop() async {
     _beat?.cancel();
     _beat = null;
+    _rejoin?.cancel();
+    _rejoin = null;
     final listening = _listening;
     final socket = _socket;
     _listening = null;

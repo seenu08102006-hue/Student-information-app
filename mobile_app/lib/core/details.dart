@@ -56,7 +56,7 @@ List<({IconData icon, String label, String value})> categoryFacts(Event event) {
       add(Icons.tag_outlined, 'DOI', text('doi'));
       add(Icons.label_outline, 'Category', text('primary_category'));
     case 'conference':
-      add(Icons.science_outlined, 'Field', text('field').isNotEmpty ? text('field') : text('topic'));
+      add(Icons.science_outlined, 'Field', text('field').isNotEmpty ? text('field') : text('topics'));
       add(Icons.military_tech_outlined, 'Ranking', text('ranking'));
       add(Icons.date_range_outlined, 'Dates', text('conference_dates').isNotEmpty ? text('conference_dates') : text('dates'));
       add(Icons.edit_note_outlined, 'Proposals close', text('cfp_closes'));

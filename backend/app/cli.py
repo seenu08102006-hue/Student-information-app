@@ -195,11 +195,27 @@ def main(argv: list[str] | None = None) -> int:
         "run-worker",
         help="run collection continuously (each source on its own interval) and process pushed content",
     )
+    sub.add_parser(
+        "realtime-keepalive",
+        help="join a public Realtime channel once so database broadcasts have their daily partitions "
+             "(reads SUPABASE_URL and SUPABASE_ANON_KEY)",
+    )
     ws = sub.add_parser("websub-subscribe", help="ask a WebSub hub to push a feed source's updates")
     ws.add_argument("source")
     ws.add_argument("hub")
     ws.add_argument("functions_base", help="https://<project>.supabase.co")
     args = parser.parse_args(argv)
+    if args.command == "realtime-keepalive":
+        import os
+
+        from .services.realtime_keepalive import keep_ready
+
+        result = keep_ready(os.environ.get("SUPABASE_URL", ""), os.environ.get("SUPABASE_ANON_KEY", ""))
+        print(f"Realtime keep-alive: {result}")
+        if result != "ok" and os.environ.get("GITHUB_ACTIONS"):
+            # Best effort: never fail collection over it, but make it visible.
+            print(f"::warning::Realtime keep-alive did not succeed: {result}")
+        return 0
     if args.command in ("run-worker", "websub-subscribe"):
         import asyncio
         import logging

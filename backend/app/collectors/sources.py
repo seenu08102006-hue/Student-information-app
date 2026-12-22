@@ -781,6 +781,9 @@ class ConfsTechCollector(Collector):
         years = {str(now.year), str(now.year + 1)}
         pattern = re.compile(r"/conferences/(\d{4})/([a-z0-9-]+)\.json$")
         items: list[RawItem] = []
+        # One conference is often listed under several topics: keep one item
+        # and gather its topics, so a refresh does not flip between them.
+        seen: dict[str, RawItem] = {}
         for path, raw in _tar_members(archive, lambda n: bool(pattern.search(n)), 2_000_000):
             year, topic = pattern.search(path).groups()
             if year not in years:
@@ -800,6 +803,13 @@ class ConfsTechCollector(Collector):
                 country = str(conf.get("country") or "")
                 # Students in India can attend these: online, or held in India.
                 if not url.startswith("https://") or end < now.date() or not (online or country.lower() == "india"):
+                    continue
+                key = f"{year}:{conf.get('name')}"
+                if key in seen:
+                    earlier = seen[key]
+                    if topic not in earlier.details["topics"]:
+                        earlier.details["topics"].append(topic)
+                        earlier.extra_text += f" {self.TOPICS.get(topic, '')}"
                     continue
                 city = str(conf.get("city") or "")
                 where = "Online" if online and not city else ", ".join(x for x in (city, country) if x)
@@ -824,7 +834,7 @@ class ConfsTechCollector(Collector):
                         extra_text=f"{self.TOPICS.get(topic, '')} conference" + (" online" if online else ""),
                         listing_note=self.NOTE,
                         details={
-                            "topic": topic,
+                            "topics": [topic],
                             "online": online,
                             "dates": f"{start.isoformat()} to {end.isoformat()}",
                             "cfp_url": str(conf.get("cfpUrl") or "") if cfp and str(conf.get("cfpUrl") or "").startswith("https://") else "",
@@ -832,6 +842,7 @@ class ConfsTechCollector(Collector):
                         },
                     )
                 )
+                seen[key] = items[-1]
         return items
 
 

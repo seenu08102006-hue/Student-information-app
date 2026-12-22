@@ -90,6 +90,7 @@ def test_confs_tech_keeps_future_online_or_india_conferences():
          "endDate": "2026-01-02", "online": True},
     ]
     archive = _tar({"conference-data-main/conferences/2027/data.json": json.dumps(conferences).encode(),
+                    "conference-data-main/conferences/2027/devops.json": json.dumps(conferences[1:2]).encode(),
                     "conference-data-main/conferences/2019/data.json": json.dumps(conferences).encode()})
     items = ConfsTechCollector().parse(archive, now=NOW)
     assert sorted(i.title for i in items) == ["Sample Bengaluru DevOps Day", "Sample Online Data Conf"]
@@ -97,6 +98,7 @@ def test_confs_tech_keeps_future_online_or_india_conferences():
     assert online.location == "Online" and "Talk proposals close 2027-01-05" in online.summary
     assert online.starts_at.startswith("2027-02-10")
     india = next(i for i in items if i.title.startswith("Sample Bengaluru"))
+    assert india.details["topics"] == ["data", "devops"]  # listed twice, kept once
     assert "Talk proposals" not in india.summary and not india.details.get("cfp_url")  # call already closed
 
 

@@ -32,6 +32,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -42,6 +43,7 @@ from urllib.parse import urlsplit
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parent.parent))  # backend/, for app.services
 from ai_staging import CA_FILE, REF  # noqa: E402
 
 TEST_DOMAIN = "studentsphere-test.example"
@@ -72,7 +74,9 @@ def pick_service_key(keys: list[dict]) -> str | None:
     for wanted in (lambda k: k.get("type") == "secret", lambda k: k.get("name") == "service_role"):
         for key in keys:
             value = str(key.get("api_key") or "")
-            if wanted(key) and value and "·" not in value and not value.endswith("..."):
+            # A masked key ("sb_secret_ab••••") is not usable: real keys hold
+            # only these characters.
+            if wanted(key) and len(value) > 20 and ".." not in value and re.fullmatch(r"[A-Za-z0-9._-]+", value):
                 return value
     return None
 
@@ -83,6 +87,10 @@ class Listener:
     def __init__(self) -> None:
         self.arrivals: list[tuple[float, str, set[int]]] = []
         self.joined = asyncio.Event()
+        self.refused = asyncio.Event()
+        self.refusals: list[str] = []
+        self.last_refusal = ""
+        self.join_ref = "1"
         self.status = "not joined"
 
     def first_after(self, event_id: int, started: float) -> float | None:
@@ -99,9 +107,16 @@ class Listener:
             return True
         event, payload = message.get("event"), message.get("payload") or {}
         if event == "phx_reply" and message.get("topic") == TOPIC and not self.joined.is_set():
-            self.status = "joined" if payload.get("status") == "ok" else f"refused: {payload.get('response')}"
-            self.joined.set()
-            return payload.get("status") == "ok"
+            if str(message.get("ref")) != self.join_ref:
+                return True
+            if payload.get("status") == "ok":
+                self.status = "joined"
+                self.joined.set()
+            else:
+                # The run loop answers as the app does (warm up, join again).
+                self.last_refusal = str(payload.get("response"))
+                self.refused.set()
+            return True
         if event == "broadcast" and payload.get("event") == "opportunities_changed":
             body = payload.get("payload") or {}
             ids = {int(i) for i in body.get("ids") or [] if str(i).isdigit()}
@@ -112,19 +127,42 @@ class Listener:
             return False
         return True
 
-    async def run(self, url: str, token: str) -> None:
+    async def run(self, url: str, token: str, attempts: int = 4, pause: float = 5.0) -> None:
+        """Joins like the app, including its answer to a refused join: after
+        "MissingPartition", join the public keep-alive channel, then retry."""
         import websockets
+
+        from app.services.realtime_keepalive import join_message
 
         try:
             async with websockets.connect(url, open_timeout=15, max_size=2**20) as ws:
-                await ws.send(json.dumps({
-                    "topic": TOPIC, "event": "phx_join", "ref": "1", "join_ref": "1",
-                    "payload": {
-                        "config": {"broadcast": {"self": False, "ack": False},
-                                   "presence": {"key": ""}, "private": True},
-                        "access_token": token,
-                    },
-                }))
+                async def join(ref: int) -> None:
+                    self.join_ref = str(ref)
+                    await ws.send(json.dumps({
+                        "topic": TOPIC, "event": "phx_join", "ref": str(ref), "join_ref": str(ref),
+                        "payload": {
+                            "config": {"broadcast": {"self": False, "ack": False},
+                                       "presence": {"key": ""}, "private": True},
+                            "access_token": token,
+                        },
+                    }))
+
+                async def retry_after_refusal() -> None:
+                    for attempt in range(2, attempts + 1):
+                        await self.refused.wait()
+                        self.refused.clear()
+                        self.refusals.append(self.last_refusal)
+                        if "MissingPartition" in self.last_refusal:
+                            await ws.send(join_message())
+                        await asyncio.sleep(pause)
+                        await join(100 + attempt)
+                    await self.refused.wait()
+                    self.refusals.append(self.last_refusal)
+                    self.status = f"refused {attempts} times: {self.last_refusal}"
+                    self.joined.set()
+
+                await join(1)
+                retrying = asyncio.create_task(retry_after_refusal())
 
                 async def heartbeat() -> None:
                     ref = 1
@@ -141,6 +179,7 @@ class Listener:
                             return
                 finally:
                     beat.cancel()
+                    retrying.cancel()
         except Exception as exc:  # noqa: BLE001 - reported, not raised
             self.status = f"connection failed: {type(exc).__name__}"
             self.joined.set()
@@ -198,13 +237,30 @@ async def run(db, base: str, anon: str, management_token: str, rows: list[str]) 
                             f"{str(exc)[:120]}); broadcasts not measured | | | |")
                 ok = False
             if token:
-                socket_url = (base.replace("https://", "wss://", 1)
-                              + f"/realtime/v1/websocket?apikey={anon}&vsn=1.0.0")
-                listening = asyncio.create_task(listener.run(socket_url, token))
+                from app.services.realtime_keepalive import socket_url, touch
+
+                def partitions() -> str:
+                    try:
+                        found = sql("select string_agg(c.relname, ', ' order by c.relname) from pg_inherits i "
+                                    "join pg_class c on c.oid = i.inhrelid "
+                                    "where i.inhparent = 'realtime.messages'::regclass")
+                        return (found[0] if found and found[0] else "none")
+                    except Exception as exc:  # noqa: BLE001
+                        return f"not readable ({type(exc).__name__})"
+
+                before = await asyncio.to_thread(partitions)
+                warmed = await touch(base, anon)
+                after = await asyncio.to_thread(partitions)
+                rows.append(f"| setup | message partitions before: {before}; keep-alive join: {warmed}; "
+                            f"after: {after} | | | |")
+                listening = asyncio.create_task(listener.run(socket_url(base, anon), token))
                 try:
-                    await asyncio.wait_for(listener.joined.wait(), 20)
+                    await asyncio.wait_for(listener.joined.wait(), 40)
                 except asyncio.TimeoutError:
                     listener.status = "no answer to join"
+                if listener.refusals:
+                    rows.append(f"| setup | private join refused {len(listener.refusals)} time(s) first: "
+                                f"{listener.refusals[0][:160]} | | | |")
                 if listener.status != "joined":
                     rows.append(f"| setup | FAILED: Realtime channel {listener.status} | | | |")
                     ok = False

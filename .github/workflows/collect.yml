@@ -54,3 +54,12 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Collect
         run: python -m app.cli collect-once
+      # Live updates: Supabase Realtime keeps the daily partitions database
+      # broadcasts are stored in only while clients connect. An hourly
+      # public join (no data) keeps them in place on quiet nights.
+      - name: Keep Realtime ready for broadcasts
+        if: always()
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: python -m app.cli realtime-keepalive
