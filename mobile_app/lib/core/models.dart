@@ -45,6 +45,7 @@ class Event {
     this.lastVerifiedAt,
     this.status = '',
     this.applicationUrl = '',
+    this.details = const {},
   });
 
   final int id;
@@ -92,6 +93,10 @@ class Event {
   /// one separately from the announcement. Empty otherwise.
   final String applicationUrl;
 
+  /// Category-specific facts exactly as the source states them (contest
+  /// duration, paper authors and DOI, internship team...). Empty when none.
+  final Map<String, dynamic> details;
+
   factory Event.fromJson(Map<String, dynamic> json) => Event(
         id: json['id'] as int,
         title: (json['title'] ?? '') as String,
@@ -122,6 +127,7 @@ class Event {
         lastVerifiedAt: json['last_verified_at'] as String?,
         status: (json['status'] ?? '') as String,
         applicationUrl: (json['application_url'] ?? '') as String,
+        details: json['details'] is Map ? Map<String, dynamic>.from(json['details'] as Map) : const {},
       );
 
   Event copyWith({bool? bookmarked}) => Event(
@@ -153,6 +159,7 @@ class Event {
         lastVerifiedAt: lastVerifiedAt,
         status: status,
         applicationUrl: applicationUrl,
+        details: details,
       );
 
   DateTime? get deadlineTime =>

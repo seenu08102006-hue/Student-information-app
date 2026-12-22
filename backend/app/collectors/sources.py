@@ -104,6 +104,12 @@ class DevpostCollector(Collector):
                         # "Nov 17, 2026 - Jan 12, 2027": entries close on the last date.
                         deadline=(end.isoformat() if (end := date_range_end(dates)) else None),
                         extra_text=" ".join(themes + [dates]),
+                        details={
+                            "themes": themes,
+                            "registrations": entry.get("registrations_count"),
+                            "invite_only": bool(entry.get("invite_only")),
+                            "submission_period": dates,
+                        },
                     )
                 )
         return items
@@ -154,6 +160,11 @@ class CodeforcesCollector(Collector):
                     external_id=str(contest_id),
                     category_hint="contest",
                     extra_text="competitive programming algorithms data structures",
+                    details={
+                        "duration_minutes": duration // 60 if duration else None,
+                        "format": strip_html(entry.get("type")),
+                        "division": (m.group(0) if (m := re.search(r"Div\. ?\d(?: \+ ?Div\. ?\d)?", name)) else ""),
+                    },
                 )
             )
         return items
@@ -202,6 +213,7 @@ class HackerEarthCollector(Collector):
                     external_id=str(entry.get("id") or url),
                     category_hint=hint,
                     extra_text=challenge_type + " programming coding challenge",
+                    details={"challenge_type": challenge_type},
                 )
             )
         return items
@@ -249,6 +261,13 @@ class ArxivCollector(Collector):
             authors = ", ".join(
                 strip_html(a.get("name", "")) for a in getattr(entry, "authors", [])[:4]
             )
+            pdf = next(
+                (link.get("href", "") for link in getattr(entry, "links", [])
+                 if link.get("type") == "application/pdf" or link.get("title") == "pdf"),
+                "",
+            )
+            if pdf.startswith("http://"):
+                pdf = "https://" + pdf[len("http://"):]
             items.append(
                 RawItem(
                     title=title,
@@ -261,6 +280,13 @@ class ArxivCollector(Collector):
                     external_id=getattr(entry, "id", link),
                     category_hint="research",
                     extra_text=f"{self.domain_text} research paper preprint arxiv",
+                    details={
+                        "authors": [strip_html(x.get("name", "")) for x in getattr(entry, "authors", [])[:20]],
+                        "primary_category": self.category,
+                        "pdf_url": pdf if pdf.startswith("https://arxiv.org/") else "",
+                        "doi": getattr(entry, "arxiv_doi", "") or "",
+                        "journal": strip_html(getattr(entry, "arxiv_journal_ref", "") or ""),
+                    },
                 )
             )
         return items
@@ -438,6 +464,12 @@ class LeverCollector(Collector):
                     published_at=epoch_to_iso((job.get("createdAt") or 0) / 1000),
                     external_id=f"{self.company_id}:{job.get('id')}",
                     application_url=job.get("applyUrl") or "",
+                    details={
+                        "team": strip_html(categories.get("team") or ""),
+                        "department": strip_html(categories.get("department") or ""),
+                        "commitment": strip_html(commitment),
+                        "work_mode": strip_html(job.get("workplaceType") or ""),
+                    },
                     category_hint="internship",
                     extra_text=f"internship {title} {categories.get('team') or ''} {location}",
                 )
@@ -481,7 +513,7 @@ class AshbyCollector(Collector):
         self.trusted_hosts = ("ashbyhq.com",)
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
-        response = await polite_get(client, self.URL, conditional=True)
+        response = await polite_get(client, self.URL, conditional=True, params={"includeCompensation": "true"})
         items: list[RawItem] = []
         for job in response.json().get("jobs", []):
             title = strip_html(job.get("title"))
@@ -501,6 +533,13 @@ class AshbyCollector(Collector):
                     external_id=f"{self.org}:{job.get('id')}",
                     category_hint="internship",
                     application_url=job.get("applyUrl") or "",
+                    details={
+                        "department": strip_html(job.get("department") or ""),
+                        "team": strip_html(job.get("team") or ""),
+                        "work_mode": "remote" if job.get("isRemote") else "",
+                        # Only when the employer publishes it.
+                        "stipend": strip_html(((job.get("compensation") or {}).get("compensationTierSummary")) or ""),
+                    },
                     extra_text=f"internship {title} {job.get('department') or ''} {job.get('team') or ''} {location}"
                     + (" remote online" if job.get("isRemote") else ""),
                 )
@@ -551,6 +590,7 @@ class SmartRecruitersCollector(Collector):
                         published_at=job.get("releasedDate"),
                         external_id=f"{self.company_id}:{job.get('id')}",
                         category_hint="internship",
+                        details={"employment_type": kind, "work_mode": "remote" if where.get("remote") else ""},
                         extra_text=f"internship {title} {location}" + (" remote online" if where.get("remote") else ""),
                     )
                 )
@@ -635,6 +675,12 @@ class CcfDeadlinesCollector(Collector):
         "SE": "software engineering programming languages",
     }
     NOTE = "Listed by the open ccf-deadlines dataset; the link goes to the conference's own site"
+    FIELD_LABELS = {
+        "AI": "Artificial intelligence", "CG": "Graphics and multimedia", "CT": "Theory of computing",
+        "DB": "Databases and data mining", "DS": "Architecture and distributed systems",
+        "HI": "Human-computer interaction", "MX": "Interdisciplinary", "NW": "Computer networks",
+        "SC": "Security", "SE": "Software engineering",
+    }
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
         response = await polite_get(client, self.URL, conditional=True)
@@ -684,6 +730,17 @@ class CcfDeadlinesCollector(Collector):
                             category_hint="conference",
                             extra_text=f"{self.FIELDS.get(str(conf.get('sub')), '')} conference call for papers research",
                             listing_note=self.NOTE,
+                            details={
+                                "field": self.FIELD_LABELS.get(str(conf.get("sub")), ""),
+                                "ranking": ", ".join(
+                                    f"{k.upper()} {v}" for k, v in (conf.get("rank") or {}).items()
+                                    if v and str(v).upper() not in ("N", "NONE")
+                                ),
+                                "conference_dates": date,
+                                "abstract_deadline": next(
+                                    (a.isoformat() for t in edition.get("timeline") or [] if isinstance(t, dict)
+                                     and (a := deadline_in_utc(t.get("abstract_deadline"), zone)) and a > now), ""),
+                            },
                         )
                     )
         return items
@@ -746,7 +803,10 @@ class ConfsTechCollector(Collector):
                     continue
                 city = str(conf.get("city") or "")
                 where = "Online" if online and not city else ", ".join(x for x in (city, country) if x)
-                cfp = conf.get("cfpEndDate")
+                # A call for talks is only worth showing while it is open.
+                cfp = str(conf.get("cfpEndDate") or "")
+                if cfp[:10] < now.date().isoformat():
+                    cfp = ""
                 items.append(
                     RawItem(
                         title=str(conf.get("name") or "").strip(),
@@ -763,6 +823,13 @@ class ConfsTechCollector(Collector):
                         category_hint="conference",
                         extra_text=f"{self.TOPICS.get(topic, '')} conference" + (" online" if online else ""),
                         listing_note=self.NOTE,
+                        details={
+                            "topic": topic,
+                            "online": online,
+                            "dates": f"{start.isoformat()} to {end.isoformat()}",
+                            "cfp_url": str(conf.get("cfpUrl") or "") if cfp and str(conf.get("cfpUrl") or "").startswith("https://") else "",
+                            "cfp_closes": cfp,
+                        },
                     )
                 )
         return items

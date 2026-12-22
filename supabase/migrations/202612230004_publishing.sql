@@ -49,6 +49,39 @@ begin
     );
 end $$;
 
+-- Category-specific facts an organizer may send, by allow-list. Strings are
+-- trimmed and capped, lists hold at most 20 short strings; anything else is
+-- dropped.
+create or replace function public.sp_clean_details(p jsonb)
+returns jsonb language plpgsql immutable set search_path = public, pg_temp as $$
+declare
+    allowed constant text[] := array[
+        'skills', 'team_size', 'registration_fee', 'stipend', 'duration', 'certificate',
+        'eligible_years', 'eligible_degrees', 'themes', 'rewards', 'topics', 'instructor',
+        'tracks', 'submission_deadline', 'documents', 'benefits', 'work_mode', 'prize_pool'];
+    k text;
+    v jsonb;
+    out jsonb := '{}'::jsonb;
+begin
+    if p is null or jsonb_typeof(p) <> 'object' then
+        return out;
+    end if;
+    for k, v in select * from jsonb_each(p) loop
+        continue when not (k = any(allowed));
+        if jsonb_typeof(v) in ('number', 'boolean') then
+            out := out || jsonb_build_object(k, v);
+        elsif jsonb_typeof(v) = 'string' and btrim(v #>> '{}') <> '' then
+            out := out || jsonb_build_object(k, left(btrim(v #>> '{}'), 300));
+        elsif jsonb_typeof(v) = 'array' then
+            out := out || jsonb_build_object(k, coalesce((
+                select jsonb_agg(left(btrim(x), 120))
+                from (select x from jsonb_array_elements_text(v) as t(x)
+                      where btrim(x) <> '' limit 20) s), '[]'::jsonb));
+        end if;
+    end loop;
+    return out;
+end $$;
+
 create table if not exists public.sp_publishers (
     id               uuid primary key default gen_random_uuid(),
     name             text not null check (char_length(name) between 2 and 120),
@@ -199,7 +232,7 @@ begin
                 content_hash, source, external_id, title, summary, short_summary, url, application_url,
                 category, organizer, location, mode, prize, eligibility, deadline, starts_at,
                 published_at, first_seen_at, verified, verification_note, active, version_hash,
-                last_verified_at, lifecycle_override)
+                last_verified_at, lifecycle_override, details)
             values (
                 v_hash, v_src, v_ext, v_title,
                 left(coalesce(p_payload ->> 'summary', ''), 4000),
@@ -214,7 +247,7 @@ begin
                 (p_payload ->> 'starts_at')::timestamptz,
                 coalesce((p_payload ->> 'published_at')::timestamptz, now()),
                 now(), true, 'Published by a verified organizer', true,
-                md5(p_payload::text), now(), '')
+                md5(p_payload::text), now(), '', public.sp_clean_details(p_payload -> 'details')::json)
             returning id into v_eid;
             v_new := true;
         else
@@ -227,6 +260,8 @@ begin
                 eligibility = left(coalesce(p_payload ->> 'eligibility', eligibility), 500),
                 deadline = coalesce((p_payload ->> 'deadline')::timestamptz, deadline),
                 starts_at = coalesce((p_payload ->> 'starts_at')::timestamptz, starts_at),
+                details = case when p_payload ? 'details' then public.sp_clean_details(p_payload -> 'details')::json
+                               else details end,
                 version_hash = md5(p_payload::text), updated_at = now(), last_verified_at = now()
             where id = v_eid;
         end if;

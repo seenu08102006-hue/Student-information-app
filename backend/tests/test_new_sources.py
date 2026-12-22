@@ -82,7 +82,8 @@ def test_confs_tech_keeps_future_online_or_india_conferences():
         {"name": "Sample Online Data Conf", "url": "https://dataconf.example.org", "startDate": "2027-02-10",
          "endDate": "2027-02-11", "online": True, "cfpEndDate": "2027-01-05"},
         {"name": "Sample Bengaluru DevOps Day", "url": "https://devopsday.example.in", "startDate": "2027-03-01",
-         "endDate": "2027-03-01", "city": "Bengaluru", "country": "India"},
+         "endDate": "2027-03-01", "city": "Bengaluru", "country": "India", "cfpEndDate": "2026-11-01",
+         "cfpUrl": "https://devopsday.example.in/cfp"},
         {"name": "Sample Berlin Meetup", "url": "https://berlin.example.de", "startDate": "2027-03-01",
          "endDate": "2027-03-01", "city": "Berlin", "country": "Germany"},
         {"name": "Sample Past Online", "url": "https://past.example.org", "startDate": "2026-01-01",
@@ -95,6 +96,8 @@ def test_confs_tech_keeps_future_online_or_india_conferences():
     online = next(i for i in items if i.title.startswith("Sample Online"))
     assert online.location == "Online" and "Talk proposals close 2027-01-05" in online.summary
     assert online.starts_at.startswith("2027-02-10")
+    india = next(i for i in items if i.title.startswith("Sample Bengaluru"))
+    assert "Talk proposals" not in india.summary and not india.details.get("cfp_url")  # call already closed
 
 
 def test_aicte_keeps_student_opportunities_and_drops_institutional_notices():
@@ -178,3 +181,26 @@ def test_job_boards_from_configuration_are_validated():
         assert register_job_boards([{"type": "ashby", "board": "sample-config-co"}]) == 0  # no duplicates
     finally:
         del REGISTRY[before:]
+
+
+def test_details_refresh_silently_and_are_cleaned():
+    from app.collectors.base import RawItem
+    from app.processing.ingest import clean_details, refresh_existing, version_hash
+
+    item = RawItem(title="Sample Hackathon", url="https://devpost.example/h", category_hint="hackathon",
+                   details={"themes": ["AI"], "registrations": 10})
+    stored = build_event(item, "devpost", ("devpost.example",))
+    stored.updated_at = before = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    stored.version_hash = version_hash(stored)
+    hash_before = stored.version_hash
+    item.details = {"themes": ["AI"], "registrations": 250}
+    fresh = build_event(item, "devpost", ("devpost.example",))
+    assert refresh_existing(stored, fresh, NOW) is False  # a count going up is not an update
+    assert stored.details["registrations"] == 250
+    assert stored.updated_at == before and stored.version_hash == hash_before
+    # An empty response never wipes stored details.
+    item.details = {}
+    assert refresh_existing(stored, build_event(item, "devpost", ("devpost.example",)), NOW) is False
+    assert stored.details["registrations"] == 250
+    assert clean_details({"ok": "x" * 400, "": 1, "n": None, "obj": {"a": 1}, "flag": False, "list": [1, "", {"x": 1}]}) == {
+        "ok": "x" * 300, "flag": False, "list": ["1"]}

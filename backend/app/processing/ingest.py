@@ -45,6 +45,29 @@ MUTABLE_FIELDS = (
     "title", "summary", "short_summary", "url", "application_url", "organizer", "location",
     "mode", "prize", "eligibility", "deadline", "starts_at",
 )
+# Details (contest duration, registration counts, paper authors) are kept
+# current silently: a changing registration count is not news, so it bumps
+# neither updated_at nor version_hash, and so sends no live update.
+
+
+def clean_details(raw) -> dict:
+    """Plain facts only: short strings, numbers, booleans, short lists of
+    strings. Anything else is dropped, never coerced into something new."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    for key, value in list(raw.items())[:20]:
+        if not isinstance(key, str) or not key or len(key) > 40 or value in (None, "", [], {}):
+            continue
+        if isinstance(value, bool) or isinstance(value, (int, float)):
+            out[key] = value
+        elif isinstance(value, str):
+            out[key] = value.strip()[:300]
+        elif isinstance(value, list):
+            words = [str(v).strip()[:120] for v in value if isinstance(v, (str, int, float)) and str(v).strip()]
+            if words:
+                out[key] = words[:20]
+    return out
 
 
 def _plain(value):
@@ -66,11 +89,13 @@ def refresh_existing(existing: Event, fresh: Event, now) -> bool:
     changed = False
     for name in MUTABLE_FIELDS:
         new = getattr(fresh, name)
-        if new in (None, ""):
+        if new is None or new == "" or new == {}:
             continue
         if _plain(new) != _plain(getattr(existing, name)):
             setattr(existing, name, new)
             changed = True
+    if fresh.details and _plain(fresh.details) != _plain(existing.details or {}):
+        existing.details = fresh.details
     if existing.closed_at is not None:
         # Listed again: the source reopened it.
         existing.closed_at = None
@@ -109,6 +134,7 @@ def build_event(item: RawItem, source: str, trusted_hosts: tuple[str, ...]) -> E
             else ""
         ),
         category=category,
+        details=clean_details(item.details),
         organizer=item.organizer.strip()[:300],
         location=item.location.strip()[:300],
         mode=mode,

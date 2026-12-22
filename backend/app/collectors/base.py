@@ -36,6 +36,8 @@ class RawItem:
     # For open datasets that list other organizers' events: what the listing
     # is, shown instead of a generic "not verified" reason.
     listing_note: str = ""
+    # Category-specific facts the source states (see Event.details).
+    details: dict = field(default_factory=dict)
 
     def searchable(self) -> str:
         return " ".join(

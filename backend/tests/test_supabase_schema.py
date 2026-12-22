@@ -37,7 +37,7 @@ EVENT_KEYS = {
     "category", "category_label", "domains", "domain_labels", "organizer",
     "location", "mode", "prize", "eligibility", "verified", "verification_note",
     "deadline", "starts_at", "published_at", "first_seen_at", "bookmarked", "score",
-    "updated_at", "last_verified_at", "closed_at", "status", "application_url",
+    "updated_at", "last_verified_at", "closed_at", "status", "application_url", "details",
 }
 USER_KEYS = {
     "id", "email", "name", "institution", "graduation_year", "domains", "categories",
@@ -1493,3 +1493,20 @@ def test_admin_actions_change_sources_reports_items_and_queues(conn):
     made = _as(conn, admin, "select public.sp_admin_review_publisher(%s, true)", (req["id"],))
     assert len(made["signing_secret"]) == 64
     assert conn.execute("select count(*) from public.sp_publishers where name = 'Sample College'").fetchone()[0] == 1
+
+
+def test_organizer_details_are_allow_listed_and_shown(conn):
+    pub, _ = _publisher(conn, _admin(conn, "admin-details@example.com"))
+    result = _deliver(conn, pub, "delivery-details-1", action="publish", external_id="intern-1",
+                      title="Sample University Research Internship", category="internship",
+                      url="https://events.sample-univ.edu/intern",
+                      details={"stipend": "Rs 10,000 a month", "skills": ["Python", " ", "SQL"] + [f"s{i}" for i in range(30)],
+                               "duration": "8 weeks", "certificate": True, "secret_admin_flag": "x",
+                               "team_size": {"nested": "dropped"}})
+    stored = conn.execute("select details::jsonb from public.events where id = %s", (result["event_id"],)).fetchone()[0]
+    assert stored["stipend"] == "Rs 10,000 a month" and stored["certificate"] is True
+    assert stored["skills"][:2] == ["Python", "SQL"] and len(stored["skills"]) == 20
+    assert "secret_admin_flag" not in stored and "team_size" not in stored
+    user = _signup(conn, "details-reader@example.com")
+    shown = _as(conn, user, "select public.sp_event(%s)", (result["event_id"],))
+    assert shown["details"]["duration"] == "8 weeks"

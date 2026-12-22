@@ -21,6 +21,7 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
 )
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -179,6 +180,9 @@ class Event(Base):
     # organizer: "postponed", "cancelled" or "under_review"; empty otherwise.
     closed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     lifecycle_override: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    # Category-specific facts exactly as the source gives them (contest
+    # duration, paper authors and DOI, internship team, conference ranking).
+    details: Mapped[dict] = mapped_column(JSON, default=dict, server_default=sa_text("'{}'"))
 
     domain_links: Mapped[list[EventDomain]] = relationship(
         back_populates="event",

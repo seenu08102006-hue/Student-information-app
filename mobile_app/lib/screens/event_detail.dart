@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/actions.dart';
 import '../core/brand.dart';
+import '../core/details.dart';
 import '../core/live_feed.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
@@ -326,7 +327,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     final accent = AppColors.forCategory(event.category);
     final freshness = freshnessLine(event);
     final lifecycle = statusLabel(event);
+    final links = extraLinks(event);
     final facts = <({IconData icon, String label, String value, Color? color})>[
+      for (final f in categoryFacts(event)) (icon: f.icon, label: f.label, value: f.value, color: null),
       if (lifecycle.isNotEmpty)
         (
           icon: Icons.flag_outlined,
@@ -549,6 +552,20 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
             ],
           ),
         ),
+        if (links.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final link in links)
+                OutlinedButton.icon(
+                  onPressed: () => _openUri(link.uri),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: Text(link.label),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         const Text(
           '$appName collects announcements automatically from public '

@@ -210,11 +210,11 @@ begin
             content_hash, source, external_id, title, summary, short_summary, url, application_url,
             category, organizer, location, mode, prize, eligibility, deadline, published_at,
             first_seen_at, verified, verification_note, active, version_hash, last_verified_at,
-            lifecycle_override)
+            lifecycle_override, details)
         values (md5('submission:' || s.id), 'submission', 'submission:' || s.id, s.title, s.note,
                 left(s.note, 300), s.url, '', s.category, s.organizer, '', '', '', '', s.deadline,
                 null, now(), false, 'Community suggestion, reviewed by StudentSphere', true,
-                md5(s.title || s.url), now(), '')
+                md5(s.title || s.url), now(), '', '{}'::json)
         on conflict (content_hash) do nothing
         returning id into v_eid;
         if v_eid is not null then
