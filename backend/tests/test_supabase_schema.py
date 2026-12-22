@@ -1401,3 +1401,88 @@ def test_an_organizer_publish_notifies_matching_students(conn):
                       url="https://events.sample-univ.edu/robo", domains=["robotics"])
     assert conn.execute("select count(*) from public.sp_notification_outbox where user_id = %s and event_id = %s",
                         (fan, result["event_id"])).fetchone()[0] == 1
+
+
+ADMIN_FUNCTIONS = [
+    "select public.sp_admin_overview()",
+    "select public.sp_admin_source_set('devpost', false)",
+    "select public.sp_admin_reports()",
+    "select public.sp_admin_resolve_reports(1, false)",
+    "select public.sp_admin_correct_event(1, '{}'::jsonb)",
+    "select public.sp_admin_queue()",
+    "select public.sp_admin_review_submission(1, true)",
+    "select public.sp_admin_review_publisher(1, true)",
+]
+
+
+@pytest.mark.parametrize("sql", ADMIN_FUNCTIONS)
+def test_admin_functions_refuse_students_and_anonymous(conn, sql):
+    student = _signup(conn, "not-admin@example.com")
+    for user in (student, None):
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn, user, sql)
+
+
+def test_admin_overview_counts_and_alerts_without_student_data(conn):
+    conn.execute("delete from public.collector_runs")
+    conn.execute("update public.sp_sources set last_success_at = null, last_attempt_at = null, "
+                 "consecutive_failures = 0, health = 'unknown'")
+    admin = _admin(conn, "ops@example.com")
+    student = _signup(conn, "private-student@example.com", name="Private Name", domains=["ai"])
+    hack = _event(conn, "Sample overview hackathon", "hackathon", ["ai"], deadline_in_days=10)
+    _as(conn, student, "select public.sp_report_event(%s, 'broken_link', 'gone')", (hack,))
+    for minutes in (30, 20, 10):
+        _run(conn, "codeforces", ok=False, minutes_ago=minutes)
+    conn.execute("select public.sp_sources_refresh_health()")
+    data = _as(conn, admin, "select public.sp_admin_overview()")
+    assert data["items"]["discovered_today"] >= 1 and data["broken_link_reports"] == 1
+    assert data["sources"]["failing"] >= 1 and data["sources"]["awaiting"] >= 1
+    assert any("Codeforces" in a for a in data["alerts"])
+    assert any(a.startswith("No collection succeeded") for a in data["alerts"])
+    by_cat = {c["category"]: c for c in data["coverage"]}
+    assert by_cat["hackathon"]["items"] >= 1 and by_cat["scholarship"]["sources"] == 0
+    assert data["domains"]["ai"] >= 1
+    text = json.dumps(data)
+    assert "private-student@example.com" not in text and "Private Name" not in text
+    conn.execute("delete from public.collector_runs")
+
+
+def test_admin_actions_change_sources_reports_items_and_queues(conn):
+    from psycopg.types.json import Jsonb
+    admin = _admin(conn, "ops2@example.com")
+    student = _signup(conn, "suggester@example.com")
+    _as(conn, admin, "select public.sp_admin_source_set('codeforces', false, true)")
+    row = conn.execute("select enabled, retry_requested_at is not null from public.sp_sources where id = 'codeforces'").fetchone()
+    assert row == (False, True)
+    _as(conn, admin, "select public.sp_admin_source_set('codeforces', true)")
+
+    event_id = _event(conn, "Sample misfiled item", "news", ["ai"])
+    _as(conn, student, "select public.sp_report_event(%s, 'incorrect_info', 'This is a workshop')", (event_id,))
+    reports = _as(conn, admin, "select public.sp_admin_reports()")
+    assert reports[0]["event_id"] == event_id and reports[0]["notes"] == ["This is a workshop"]
+    _as(conn, admin, "select public.sp_admin_correct_event(%s, %s)", (event_id, Jsonb({"category": "workshop"})))
+    _as(conn, admin, "select public.sp_admin_resolve_reports(%s, true)", (event_id,))
+    assert conn.execute("select category, active from public.events where id = %s", (event_id,)).fetchone() == ("workshop", False)
+    assert _as(conn, admin, "select public.sp_admin_reports()") == []
+    with pytest.raises(errors.InvalidParameterValue):
+        _as(conn, admin, "select public.sp_admin_correct_event(%s, %s)", (event_id, Jsonb({"category": "party"})))
+
+    sub = _as(conn, student, "select public.sp_submit_opportunity(%s)",
+              (Jsonb({"title": "Sample State Scholarship", "url": "https://scholarship.example.gov.in/apply",
+                      "category": "scholarship", "organizer": "Sample Department"}),))["id"]
+    queue = _as(conn, admin, "select public.sp_admin_queue()")
+    assert [s["id"] for s in queue["submissions"]] == [sub]
+    approved = _as(conn, admin, "select public.sp_admin_review_submission(%s, true)", (sub,))
+    row = conn.execute("select category, verified, verification_note from public.events where id = %s",
+                       (approved["event_id"],)).fetchone()
+    assert row[0] == "scholarship" and row[1] is False and "Community suggestion" in row[2]
+    with pytest.raises(errors.NoDataFound):
+        _as(conn, admin, "select public.sp_admin_review_submission(%s, true)", (sub,))
+
+    org = _signup(conn, "dean@sample-college.ac.in")
+    _as(conn, org, "select public.sp_request_publisher('Sample College', 'https://sample-college.ac.in', 'sample-college.ac.in')")
+    req = _as(conn, admin, "select public.sp_admin_queue()")["publisher_requests"][0]
+    assert req["email_domain_match"] is True
+    made = _as(conn, admin, "select public.sp_admin_review_publisher(%s, true)", (req["id"],))
+    assert len(made["signing_secret"]) == 64
+    assert conn.execute("select count(*) from public.sp_publishers where name = 'Sample College'").fetchone()[0] == 1

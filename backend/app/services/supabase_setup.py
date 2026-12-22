@@ -166,7 +166,8 @@ def _switched_off() -> set[str]:
                     "select id from public.sp_sources "
                     "where not enabled or permission_status <> 'permitted' "
                     "or (consecutive_failures >= 5 "
-                    "    and last_attempt_at > now() - interval '6 hours')"
+                    "    and last_attempt_at > now() - interval '6 hours' "
+                    "    and coalesce(retry_requested_at, '-infinity') <= last_attempt_at)"
                 )
             )
         )

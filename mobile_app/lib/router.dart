@@ -8,6 +8,7 @@ import 'features/ai_assistant/assistant_screen.dart';
 import 'features/ai_assistant/assistant_models.dart';
 import 'core/providers.dart';
 import 'screens/auth/forgot_password_screen.dart';
+import 'screens/admin_screen.dart';
 import 'screens/notify_settings_screen.dart';
 import 'screens/suggest_screen.dart';
 import 'screens/auth/register_screen.dart';
@@ -112,6 +113,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/publish', builder: (_, _) => const SuggestScreen(organizer: true)),
       GoRoute(path: '/notification-settings', builder: (_, _) => const NotifySettingsScreen()),
+      GoRoute(path: '/admin', builder: (_, _) => const AdminScreen()),
       GoRoute(path: '/for-you', builder: (_, _) => const ForYouScreen()),
       GoRoute(path: '/calendar', builder: (_, _) => const CalendarTab()),
       GoRoute(

@@ -12,6 +12,7 @@ import '../core/update.dart';
 import '../core/version.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'admin_screen.dart';
 import 'interests_screen.dart';
 import 'update_dialog.dart';
 
@@ -536,6 +537,8 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
           const AssistantEntry(),
           _Tile(icon: Icons.flag_outlined, label: 'My Goals', onTap: () => context.push('/goals')),
           _Tile(icon: Icons.notifications_active_outlined, label: 'Notification settings', onTap: () => context.push('/notification-settings')),
+          if (ref.watch(isAdminProvider).value == true)
+            _Tile(icon: Icons.admin_panel_settings_outlined, label: 'Admin', onTap: () => context.push('/admin')),
           _Tile(icon: Icons.add_link_rounded, label: 'Suggest an opportunity', onTap: () => context.push('/suggest')),
           _Tile(icon: Icons.verified_outlined, label: 'Publish as an organization', onTap: () => context.push('/publish')),
           const SizedBox(height: 26),

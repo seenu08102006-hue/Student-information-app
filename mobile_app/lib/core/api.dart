@@ -414,6 +414,26 @@ class ApiClient {
     return result['email_domain_match'] == true;
   }
 
+  // --- administrators (server-checked; students are refused) ---------------
+  Future<bool> isAdmin() async =>
+      await _asUser('POST', '/rest/v1/rpc/sp_is_admin', body: const {}) == true;
+  Future<Map<String, dynamic>> adminOverview() => _rpc('sp_admin_overview');
+  Future<void> adminSetSource(String id, {bool? enabled, bool retry = false}) async {
+    await _rpc('sp_admin_source_set', {'p_id': id, 'p_enabled': enabled, 'p_retry': retry});
+  }
+  Future<List<Map<String, dynamic>>> adminReports() async {
+    final result = await _asUser('POST', '/rest/v1/rpc/sp_admin_reports', body: const {});
+    return [for (final r in (result as List? ?? const [])) Map<String, dynamic>.from(r as Map)];
+  }
+  Future<void> adminResolveReports(int eventId, {required bool hide}) async {
+    await _rpc('sp_admin_resolve_reports', {'p_event': eventId, 'p_hide': hide});
+  }
+  Future<Map<String, dynamic>> adminQueue() => _rpc('sp_admin_queue');
+  Future<Map<String, dynamic>> adminReviewSubmission(int id, {required bool approve}) =>
+      _rpc('sp_admin_review_submission', {'p_id': id, 'p_approve': approve});
+  Future<Map<String, dynamic>> adminReviewPublisher(int id, {required bool approve}) =>
+      _rpc('sp_admin_review_publisher', {'p_id': id, 'p_approve': approve});
+
   // My Goals uses the existing authenticated request/refresh path.
   Future<Map<String, dynamic>> goals() => _rpc('sp_goals_list');
   Future<Map<String, dynamic>> generateGoal(Map<String, dynamic> goal, String key) async =>
