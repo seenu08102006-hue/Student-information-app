@@ -397,6 +397,23 @@ class ApiClient {
     await _rpc('sp_report_event', {'p_id': id, 'p_kind': kind, 'p_note': note});
   }
 
+  /// Suggest an opportunity; it waits for review and is never published
+  /// directly.
+  Future<void> submitOpportunity(Map<String, dynamic> data) async {
+    await _rpc('sp_submit_opportunity', {'p': data});
+  }
+
+  /// An organizer asks to publish directly. Returns whether the account's
+  /// email is on the organization's domain (speeds up verification).
+  Future<bool> requestPublisher(String organization, String website, String domain) async {
+    final result = await _rpc('sp_request_publisher', {
+      'p_organization': organization,
+      'p_website': website,
+      'p_domain': domain,
+    });
+    return result['email_domain_match'] == true;
+  }
+
   // My Goals uses the existing authenticated request/refresh path.
   Future<Map<String, dynamic>> goals() => _rpc('sp_goals_list');
   Future<Map<String, dynamic>> generateGoal(Map<String, dynamic> goal, String key) async =>

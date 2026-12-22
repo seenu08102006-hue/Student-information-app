@@ -8,6 +8,7 @@ import 'features/ai_assistant/assistant_screen.dart';
 import 'features/ai_assistant/assistant_models.dart';
 import 'core/providers.dart';
 import 'screens/auth/forgot_password_screen.dart';
+import 'screens/suggest_screen.dart';
 import 'screens/auth/register_screen.dart';
 import 'screens/auth/sign_in_screen.dart';
 import 'screens/auth/verify_email_screen.dart';
@@ -104,6 +105,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/assistant', builder: (_, state) => AssistantScreen(initial: state.extra is AssistantContext ? state.extra! as AssistantContext : const AssistantContext())),
       GoRoute(path: '/goals', builder: (_, _) => const GoalsScreen()),
       GoRoute(path: '/premium', builder: (_, _) => const PremiumScreen()),
+      GoRoute(
+        path: '/suggest',
+        builder: (_, state) => SuggestScreen(category: state.extra is String ? state.extra! as String : null),
+      ),
+      GoRoute(path: '/publish', builder: (_, _) => const SuggestScreen(organizer: true)),
       GoRoute(path: '/for-you', builder: (_, _) => const ForYouScreen()),
       GoRoute(path: '/calendar', builder: (_, _) => const CalendarTab()),
       GoRoute(

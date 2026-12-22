@@ -84,6 +84,23 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
         : null;
   }
 
+  Uri? _applyUri(Event event) {
+    if (event.applicationUrl.isEmpty) return null;
+    final uri = Uri.tryParse(event.applicationUrl);
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty && uri.userInfo.isEmpty
+        ? uri
+        : null;
+  }
+
+  Future<void> _openUri(Uri uri) async {
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open that link.')),
+      );
+    }
+  }
+
   Future<void> _share(Event event) async {
     final uri = _sourceUri(event);
     if (uri == null) return;
@@ -272,6 +289,23 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                               onPressed: _sourceUri(event) == null ? null : () => _open(event),
                               icon: const Icon(Icons.open_in_new_rounded, size: 18),
                               label: Text(action.label),
+                            )
+                          : _applyUri(event) != null && event.verified
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: () => _openUri(_applyUri(event)!),
+                                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                                  label: Text(action.label),
+                                ),
+                                if (_sourceUri(event) != null)
+                                  TextButton(
+                                    onPressed: () => _open(event),
+                                    child: const Text('View official announcement'),
+                                  ),
+                              ],
                             )
                           : FilledButton.icon(
                               onPressed: _sourceUri(event) == null ? null : () => _open(event),

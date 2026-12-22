@@ -22,6 +22,8 @@ class PagedEventList extends ConsumerStatefulWidget {
     required this.emptyTitle,
     this.emptyMessage = '',
     this.emptyIcon = Icons.inbox_rounded,
+    this.emptyActionLabel,
+    this.onEmptyAction,
     this.onCountChanged,
     this.removeOnUnbookmark = false,
     this.refreshOn,
@@ -31,6 +33,10 @@ class PagedEventList extends ConsumerStatefulWidget {
   final String emptyTitle;
   final String emptyMessage;
   final IconData emptyIcon;
+
+  /// Replaces "Refresh" on the empty state (for example "Suggest an opportunity").
+  final String? emptyActionLabel;
+  final VoidCallback? onEmptyAction;
   final ValueChanged<int>? onCountChanged;
 
   /// On the Saved tab, un-bookmarking should drop the row immediately.
@@ -230,8 +236,8 @@ class PagedEventListState extends ConsumerState<PagedEventList> {
               icon: widget.emptyIcon,
               title: widget.emptyTitle,
               message: widget.emptyMessage,
-              actionLabel: 'Refresh',
-              onAction: _load,
+              actionLabel: widget.emptyActionLabel ?? 'Refresh',
+              onAction: widget.onEmptyAction ?? _load,
             ),
           ],
         ),

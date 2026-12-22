@@ -44,6 +44,7 @@ class Event {
     this.updatedAt,
     this.lastVerifiedAt,
     this.status = '',
+    this.applicationUrl = '',
   });
 
   final int id;
@@ -87,6 +88,10 @@ class Event {
   /// cancelled, under_review, open or published. Empty from older servers.
   final String status;
 
+  /// The official application or registration page, when the source gives
+  /// one separately from the announcement. Empty otherwise.
+  final String applicationUrl;
+
   factory Event.fromJson(Map<String, dynamic> json) => Event(
         id: json['id'] as int,
         title: (json['title'] ?? '') as String,
@@ -116,6 +121,7 @@ class Event {
         updatedAt: json['updated_at'] as String?,
         lastVerifiedAt: json['last_verified_at'] as String?,
         status: (json['status'] ?? '') as String,
+        applicationUrl: (json['application_url'] ?? '') as String,
       );
 
   Event copyWith({bool? bookmarked}) => Event(
@@ -146,6 +152,7 @@ class Event {
         updatedAt: updatedAt,
         lastVerifiedAt: lastVerifiedAt,
         status: status,
+        applicationUrl: applicationUrl,
       );
 
   DateTime? get deadlineTime =>

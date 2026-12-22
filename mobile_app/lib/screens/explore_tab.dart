@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/coverage.dart';
 import '../core/live_feed.dart';
@@ -288,6 +289,8 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
                       : Icons.search_off_rounded,
                   emptyTitle: empty.title,
                   emptyMessage: empty.message,
+                  emptyActionLabel: empty.noSource ? 'Suggest an opportunity' : null,
+                  onEmptyAction: empty.noSource ? () => context.push('/suggest', extra: _category) : null,
                 ),
               ),
             ],
