@@ -1629,3 +1629,23 @@ def test_other_sources_links_are_offered_as_alternatives(conn):
                                      "url": "https://www.hackerearth.com/challenges/sample"}]
     other = _event(conn, "Sample plain hackathon", "hackathon", ["ai"], deadline_in_days=10)
     assert _as(conn, student, "select public.sp_event(%s)", (other,))["also_listed"] == []
+
+
+def test_test_only_organizers_notify_nobody(conn):
+    _reset_notify(conn)
+    conn.execute("delete from public.sp_category_watches")
+    pub, _ = _publisher(conn, _admin(conn, "test-only-admin@example.com"))
+    fan = _signup(conn, "test-only-fan@example.com")  # no domains: would match everything
+    _as(conn, fan, "select public.sp_watch_category('workshop')")
+    conn.execute("update public.sp_publishers set test_only = true where id = %s", (pub,))
+    made = _deliver(conn, pub, "test-only-1", action="publish", external_id="t-1", category="workshop",
+                    title="[TEST] Sample staging workshop", url="https://events.sample-univ.edu/w",
+                    deadline="2030-01-10T12:00:00Z")
+    assert made["event_id"]
+    assert conn.execute("select count(*) from public.sp_notification_outbox").fetchone()[0] == 0
+    assert _as(conn, fan, "select public.sp_my_category_watches()") == ["workshop"]  # not used up
+    conn.execute("update public.sp_publishers set test_only = false where id = %s", (pub,))
+    _deliver(conn, pub, "test-only-2", action="publish", external_id="t-2", category="workshop",
+             title="Sample real workshop", url="https://events.sample-univ.edu/w2", deadline="2030-01-10T12:00:00Z")
+    kinds = {k for (k,) in conn.execute("select kind from public.sp_notification_outbox where user_id = %s", (fan,))}
+    assert kinds == {"new", "category_available"}

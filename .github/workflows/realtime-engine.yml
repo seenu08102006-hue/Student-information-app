@@ -108,11 +108,15 @@ jobs:
         run: |
           supabase functions deploy publisher-webhook --project-ref kgnbwbhbzekguccyerdl --no-verify-jwt --use-api --yes
           supabase functions deploy websub --project-ref kgnbwbhbzekguccyerdl --no-verify-jwt --use-api --yes
-      - name: Controlled end-to-end latency test (test data removed afterwards)
-        env:
-          STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
-        run: python deploy/staging_latency_test.py
       - name: Collect real public data, no schema changes
         run: python -m app.cli collect-once --skip-schema
+      # After collection, so a failed test never leaves staging without data.
+      - name: Live delivery test, nine categories (test data removed afterwards)
+        env:
+          STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: python deploy/staging_latency_test.py
       - name: Report what the staging app can now read
+        if: always()
         run: python deploy/diagnose_feed.py staging

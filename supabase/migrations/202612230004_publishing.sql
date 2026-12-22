@@ -93,6 +93,10 @@ create table if not exists public.sp_publishers (
     created_at       timestamptz not null default now(),
     verified_at      timestamptz
 );
+-- Staging latency tests publish as a test-only organizer: its items are
+-- broadcast and listed like any other, but nobody is notified about them
+-- (and nobody's "notify me" request is used up). Set only directly in SQL.
+alter table public.sp_publishers add column if not exists test_only boolean not null default false;
 alter table public.sp_publishers enable row level security;
 revoke all on public.sp_publishers from public, anon, authenticated;
 
@@ -269,7 +273,7 @@ begin
         insert into public.event_domains (event_id, domain, rank)
         select v_eid, d, ordinality - 1 from unnest(v_doms) with ordinality as t(d, ordinality);
         -- Matching students hear about a new listing (when notifications exist).
-        if v_new and to_regprocedure('public.sp_plan_new(integer[])') is not null then
+        if v_new and not v_pub.test_only and to_regprocedure('public.sp_plan_new(integer[])') is not null then
             perform public.sp_plan_new(array[v_eid]);
             perform public.sp_plan_category_watches(array[v_eid]);
         end if;
