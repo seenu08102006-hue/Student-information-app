@@ -162,7 +162,7 @@ class _AssistantWorkspaceState extends ConsumerState<_AssistantWorkspace> {
       Object? before;
       // Bounded paginated export; no model call and no local persistent cache.
       for (var i = 0; i < 100; i++) {
-        final data = await ref.read(apiProvider).assistantManage('messages', {'thread_id': id, if (before != null) 'before': before});
+        final data = await ref.read(apiProvider).assistantManage('messages', {'thread_id': id, 'before': ?before});
         if (!_same || id != _threadId) return;
         final rows = aiRows(data['items']); pages.insertAll(0, rows);
         if (rows.length < 30) break;
@@ -170,7 +170,7 @@ class _AssistantWorkspaceState extends ConsumerState<_AssistantWorkspace> {
         if (i == 99) throw StateError('Conversation is too large for clipboard export.');
       }
       await Clipboard.setData(ClipboardData(text: pages.map((m) => "${m['role']}: ${aiObject(m['body'])['text']}").join('\n\n')));
-      if (_same) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Conversation copied.')));
+      if (mounted && _same) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Conversation copied.')));
     } catch (e) { if (_same) setState(() => _error = '$e'); }
     finally { if (_same) setState(() => _busy = false); }
   }
@@ -216,11 +216,11 @@ class _AssistantWorkspaceState extends ConsumerState<_AssistantWorkspace> {
       setState(() { _pending = null; _input.clear(); });
       _bottom();
     } catch (e) {
-      if (_same && gen == _generation) setState(() {
+      if (_same && gen == _generation) { setState(() {
         _error = '$e';
         // Only deliberately start a new request after a terminal outcome.
-        _retryNew = e is ApiException && ['failed','canceled','quota','budget','disabled','consent_required','history_required','draft_required','course_required','rate_limit'].contains(e.code);
-      });
+        _retryNew = e is ApiException && ['failed','canceled','quota','budget','disabled','consent_required','history_required','draft_required','course_required','rate_limit','success'].contains(e.code);
+      }); }
     } finally {
       if (_same && gen == _generation) { setState(() => _busy = false); await _refreshUsage(); }
     }

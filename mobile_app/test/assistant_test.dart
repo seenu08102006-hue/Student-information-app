@@ -42,7 +42,7 @@ class _Api extends ApiClient {
     return {'response':result};
   }
 }
-Widget wrap(_Api api,Widget child)=>ProviderScope(overrides:[sessionProvider.overrideWith(_User.new),apiProvider.overrideWithValue(api)],
+Widget _wrap(_Api api,Widget child)=>ProviderScope(overrides:[sessionProvider.overrideWith(_User.new),apiProvider.overrideWithValue(api)],
     child:MaterialApp(home:child));
 void main(){
   test('free quota and consent gate, no pro-only mistake',(){
@@ -53,21 +53,21 @@ void main(){
     expect(const AssistantContext(goalId:'g',day:365,task:0).data,{'goal_id':'g','day':365,'task':0});
   });
   testWidgets('disabled assistant has no send control',(tester)async{
-    await tester.pumpWidget(wrap(_Api(config(enabled:false)),const AssistantScreen()));
+    await tester.pumpWidget(_wrap(_Api(config(enabled:false)),const AssistantScreen()));
     await tester.pumpAndSettle();
     expect(find.textContaining('AI is currently unavailable'),findsOneWidget);
     expect(find.byTooltip('Send question'),findsNothing);
   });
   testWidgets('no external processing before consent',(tester)async{
     final api=_Api(config(consent:false));
-    await tester.pumpWidget(wrap(api,const AssistantScreen()));
+    await tester.pumpWidget(_wrap(api,const AssistantScreen()));
     await tester.pumpAndSettle();
     expect(find.text('Review privacy'),findsOneWidget);
     expect(api.sent,isNull);
   });
   testWidgets('assistant sends once, shows private answer and selected day',(tester)async{
     final api=_Api(config());
-    await tester.pumpWidget(wrap(api,const AssistantScreen(initial:AssistantContext(goalId:'g',day:365,label:'Python',mode:'learn'))));
+    await tester.pumpWidget(_wrap(api,const AssistantScreen(initial:AssistantContext(goalId:'g',day:365,label:'Python',mode:'learn'))));
     await tester.pumpAndSettle();
     expect(find.textContaining('Day 365'),findsOneWidget);
     await tester.enterText(find.byType(TextField).last,'Explain the selected topic');
@@ -79,7 +79,7 @@ void main(){
   });
   testWidgets('quiz answer key appears only after submission',(tester)async{
     final api=_Api(config());
-    await tester.pumpWidget(wrap(api,const Scaffold(body:SingleChildScrollView(child:AssistantQuiz(threadId:'thread',quizId:'quiz',questions:[
+    await tester.pumpWidget(_wrap(api,const Scaffold(body:SingleChildScrollView(child:AssistantQuiz(threadId:'thread',quizId:'quiz',questions:[
       {'question':'One?','choices':['A','B','C','D']},{'question':'Two?','choices':['E','F','G','H']},
     ])))));
     await tester.pumpAndSettle();

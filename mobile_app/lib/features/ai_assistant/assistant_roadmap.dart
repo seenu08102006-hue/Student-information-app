@@ -33,7 +33,7 @@ class _AssistantRoadmapPreviewState extends ConsumerState<AssistantRoadmapPrevie
     setState(() => _loading = true);
     try {
       await ref.read(apiProvider).assistantRoadmap(widget.id, apply: true);
-      if (_same) Navigator.pop(context, true);
+      if (mounted && _same) Navigator.pop(context, true);
     } catch (e) { if (_same) setState(() { _error = '$e'; _loading = false; }); }
   }
   @override

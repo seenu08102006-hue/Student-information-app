@@ -55,7 +55,7 @@ class _AssistantPrivacyState extends ConsumerState<AssistantPrivacyScreen> {
   Future<void> _save() async {
     if (_consent && !_adult) { setState(() => _error = 'Confirm that you are at least 18 years old to enable external AI.'); return; }
     if (!_history && AssistantUsage(widget.settings).history &&
-        !await assistantConfirm(context, 'Turn off history?', 'Saved AI conversations and quizzes will be deleted. Learning goals and existing progress stay unchanged.', action: 'Turn off and delete')) return;
+        !await assistantConfirm(context, 'Turn off history?', 'Saved AI conversations and quizzes will be deleted. Learning goals and existing progress stay unchanged.', action: 'Turn off and delete')) { return; }
     if (!_same) return;
     await _run('privacy', {'provider': _consent ? _settings['configured_provider'] : null,
       'adult_confirmed': _adult, 'personalization': _personal, 'history': _history, 'memory': _memory});

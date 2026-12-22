@@ -77,7 +77,6 @@ class AssistantReference extends StatelessWidget {
       subtitle: Text([resource['source'], resource['deadline'] == null ? null : 'Deadline: ${resource['deadline']}', if (resource['deadline_not_passed'] == false) 'Deadline passed', resource['eligibility']].whereType<String>().where((s) => s.isNotEmpty).join(' · ')),
       trailing: const Icon(Icons.open_in_new, size: 18),
       onTap: !valid ? null : () async {
-        if (uri == null) return;
         try { if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return; } catch (_) {}
         if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open reference.')));
       });
