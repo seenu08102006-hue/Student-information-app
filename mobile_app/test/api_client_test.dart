@@ -681,6 +681,18 @@ void main() {
     });
   });
 
+  test('category coverage comes from sp_category_status', () async {
+    final (api, fake, _) = _client(token: _session(access: 'a1'));
+    fake.on('/rest/v1/rpc/sp_category_status', 200, [
+      {'category': 'internship', 'sources': 0, 'healthy': 0, 'failing': 0, 'pending': 1, 'items': 0},
+      {'category': 'contest', 'sources': 1, 'healthy': 1, 'failing': 0, 'pending': 0, 'items': 9},
+    ]);
+    final rows = await api.categoryStatus();
+    expect(rows.map((r) => r.category), ['internship', 'contest']);
+    expect(rows.last.items, 9);
+    expect(fake.paths.last, '/rest/v1/rpc/sp_category_status');
+  });
+
   test('sign-out everywhere uses the global scope', () async {
     final (api, fake, _) = _client(token: _session(access: 'acc'));
     fake.on('/auth/v1/logout', 204, null);

@@ -123,9 +123,36 @@ class Collector:
     # The source's own websites. An item is "verified" only when its link is
     # on one of these (see processing/verify.py).
     trusted_hosts: tuple[str, ...] = ()
+    # Source registry facts (supabase/migrations/*_source_registry.sql).
+    categories: tuple[str, ...] = ()
+    source_type: str = "api"
+    website_url: str = ""
+    collection_tier: int = 3
+    attribution: str = ""
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
         raise NotImplementedError
+
+    def registry_entry(self) -> dict:
+        """This source as a row of public.sp_sources."""
+        endpoint = getattr(self, "URL", "") or getattr(self, "url", "")
+        hint = getattr(self, "category_hint", None)
+        categories = list(self.categories or ((hint,) if hint else ()))
+        website = self.website_url or (
+            f"https://{self.trusted_hosts[0]}" if self.trusted_hosts else ""
+        )
+        return {
+            "id": self.name,
+            "name": self.label,
+            "website_url": website,
+            "source_type": self.source_type,
+            "categories": categories,
+            "endpoint_url": endpoint if endpoint.startswith("https://") else "",
+            "trusted_hosts": list(self.trusted_hosts),
+            "collection_tier": self.collection_tier,
+            "min_interval_seconds": max(15, int(self.interval_seconds)),
+            "attribution": self.attribution,
+        }
 
 
 REGISTRY: list[Collector] = []

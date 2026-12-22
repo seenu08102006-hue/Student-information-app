@@ -186,7 +186,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("reset-password", help="set a new password for any account").add_argument("email")
     sub.add_parser("import-legacy", help="carry accounts over from the first version's database").add_argument("path")
     sub.add_parser("supabase-setup", help="create or update the Supabase schema (Supabase mode)")
-    sub.add_parser("collect-once", help="run every collector once, then exit (Supabase mode)")
+    once = sub.add_parser("collect-once", help="run every collector once, then exit (Supabase mode)")
+    once.add_argument(
+        "--skip-schema", action="store_true",
+        help="only collect; do not apply schema or migrations (schema is deployed separately)",
+    )
     args = parser.parse_args(argv)
     if args.command in ("supabase-setup", "collect-once"):
         import logging
@@ -199,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
                 supabase_setup.apply_schema()
                 print("Supabase schema is up to date.")
                 return 0
-            return supabase_setup.collect_once()
+            return supabase_setup.collect_once(apply=not args.skip_schema)
         except supabase_setup.SetupError as exc:
             print(exc, file=sys.stderr)
             return 2

@@ -67,6 +67,7 @@ def apply_schema() -> None:
             ),
             [{"kind": k, "key": key, "label": label, "position": pos} for k, key, label, pos in labels],
         )
+        _sync_registry(conn)
         conn.execute(
             text(
                 "insert into public.sp_settings (key, value) values "
@@ -78,12 +79,75 @@ def apply_schema() -> None:
     log.info("supabase schema applied (%d labels)", len(labels))
 
 
+def _sync_registry(conn) -> None:
+    """Write every coded collector into public.sp_sources.
+
+    Code owns what a source is (name, endpoint, categories, trusted hosts);
+    the administrator owns whether it runs (enabled, permission_status), so
+    those two columns are never overwritten here.
+    """
+    rows = [c.registry_entry() for c in REGISTRY]
+    if not rows:
+        return
+    conn.execute(
+        text(
+            """
+            insert into public.sp_sources
+                (id, name, website_url, source_type, categories, endpoint_url, trusted_hosts,
+                 collection_tier, min_interval_seconds, attribution)
+            values (:id, :name, :website_url, :source_type, :categories, :endpoint_url,
+                    :trusted_hosts, :collection_tier, :min_interval_seconds, :attribution)
+            on conflict (id) do update set
+                name = excluded.name, website_url = excluded.website_url,
+                source_type = excluded.source_type, categories = excluded.categories,
+                endpoint_url = excluded.endpoint_url, trusted_hosts = excluded.trusted_hosts,
+                collection_tier = excluded.collection_tier,
+                min_interval_seconds = excluded.min_interval_seconds,
+                attribution = excluded.attribution, updated_at = now()
+            """
+        ),
+        rows,
+    )
+
+
+def _has_registry() -> bool:
+    with engine.connect() as conn:
+        return bool(conn.scalar(text("select to_regclass('public.sp_sources') is not null")))
+
+
+def _switched_off() -> set[str]:
+    """Sources an administrator disabled or whose permission is not granted."""
+    if not _has_registry():
+        return set()
+    with engine.connect() as conn:
+        return set(
+            conn.scalars(
+                text(
+                    "select id from public.sp_sources "
+                    "where not enabled or permission_status <> 'permitted'"
+                )
+            )
+        )
+
+
+def _refresh_health() -> None:
+    if not _has_registry():
+        return
+    with engine.begin() as conn:
+        conn.execute(text("select public.sp_sources_refresh_health()"))
+
+
 async def _collect_all() -> dict[str, tuple[int, int]]:
     # Imported here: the scheduler pulls in the processing pipeline, which the
     # setup-only path does not need.
     from .pipeline import pipeline
     from .scheduler import Scheduler
 
+    off = _switched_off()
+    for collector in REGISTRY:
+        if collector.name in off:
+            collector.enabled = False
+            log.info("%s: switched off in the source registry, skipped", collector.name)
     runner = Scheduler()
     pipeline.start()
     try:
@@ -92,10 +156,18 @@ async def _collect_all() -> dict[str, tuple[int, int]]:
         await pipeline.stop()
 
 
-def collect_once() -> int:
-    """One full collection pass. Returns a process exit code."""
-    apply_schema()
+def collect_once(apply: bool = True) -> int:
+    """One full collection pass. Returns a process exit code.
+
+    apply=False only collects: no schema changes, so it is safe to run often
+    and against a database whose schema is deployed separately.
+    """
+    if apply:
+        apply_schema()
+    else:
+        _require_postgres()
     results = asyncio.run(_collect_all())
+    _refresh_health()
     found = sum(f for f, _ in results.values())
     inserted = sum(i for _, i in results.values())
     failed = [name for name, (f, _) in results.items() if f == 0]

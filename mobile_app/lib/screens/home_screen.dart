@@ -3,6 +3,7 @@ import '../features/ai_assistant/assistant_entry.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/coverage.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/recommendations.dart';
@@ -195,6 +196,7 @@ class HomeTab extends ConsumerWidget {
   const HomeTab({super.key});
 
   Future<void> _refresh(WidgetRef ref) async {
+    ref.invalidate(categoryStatusProvider);
     await Future.wait([
       for (final section in HomeSection.values)
         ref
@@ -206,6 +208,9 @@ class HomeTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(sessionProvider.select((s) => s.user));
+    final statuses = ref.watch(categoryStatusProvider).value ?? const {};
+    final hackathonsEmpty = emptyStateFor(label: 'Hackathons', status: statuses['hackathon']);
+    final internshipsEmpty = emptyStateFor(label: 'Internships', status: statuses['internship']);
     final shell = StatefulNavigationShell.maybeOf(context);
 
     void openExplore({String? category, bool focusSearch = false}) {
@@ -307,9 +312,8 @@ class HomeTab extends ConsumerWidget {
                 title: 'Latest hackathons',
                 onSeeAll: () => openExplore(category: 'hackathon'),
                 layout: _Layout.compact,
-                emptyTitle: 'No hackathons right now',
-                emptyMessage:
-                    'New ones are collected every hour. Pull down to refresh.',
+                emptyTitle: hackathonsEmpty.title,
+                emptyMessage: hackathonsEmpty.message,
               ),
               _sectionGap,
               _HomeSectionView(
@@ -318,10 +322,8 @@ class HomeTab extends ConsumerWidget {
                 onSeeAll: () => openExplore(category: 'internship'),
                 layout: _Layout.compact,
                 emptyIcon: Icons.work_outline_rounded,
-                emptyTitle: 'No internships yet',
-                emptyMessage:
-                    'Internship sources are not connected yet. When they are, '
-                    'matching roles will appear here automatically.',
+                emptyTitle: internshipsEmpty.title,
+                emptyMessage: internshipsEmpty.message,
               ),
               _sectionGap,
               _HomeSectionView(

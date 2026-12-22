@@ -1,0 +1,75 @@
+name: Realtime engine checks
+
+# Development checks for feat/realtime-opportunity-engine. The diagnosis job is
+# read-only: it prints per-category counts, collector health and RPC grants for
+# the production and staging databases, never addresses or row contents.
+on:
+  push:
+    branches: [feat/realtime-opportunity-engine]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  feed-diagnosis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install 'psycopg[binary]>=3.2,<4'
+      - name: Production database (what the public APK reads)
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: python backend/deploy/diagnose_feed.py production
+      - name: Staging database (what the staging APK reads)
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: python backend/deploy/diagnose_feed.py staging
+
+  # Fills the STAGING database with real collected data so the staging app is
+  # not empty. Off until the repository variable STAGING_ENGINE_READY is
+  # "true". Applies this branch's schema once (additive), then collects with
+  # --skip-schema. Refuses any database that is not the staging project.
+  staging-refresh:
+    needs: feed-diagnosis
+    if: github.event_name != 'pull_request' && vars.STAGING_ENGINE_READY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: studentsphere-staging
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+      STUDENTPULSE_DATA_DIR: /tmp/studentpulse
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Refuse anything but the staging project
+        run: |
+          python - <<'PY'
+          import os, sys
+          from urllib.parse import urlsplit
+          sys.path.insert(0, "deploy")
+          from ai_staging import REF
+          user = urlsplit(os.environ.get("DATABASE_URL", "")).username or ""
+          if user != f"postgres.{REF}":
+              sys.exit("Not the staging database; nothing was changed.")
+          print("Staging database confirmed.")
+          PY
+      - name: Deploy this branch's schema (additive)
+        run: python -m app.cli supabase-setup
+      - name: Collect real public data, no schema changes
+        run: python -m app.cli collect-once --skip-schema
+      - name: Report what the staging app can now read
+        run: python deploy/diagnose_feed.py staging

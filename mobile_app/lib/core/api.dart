@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 
 import 'brand.dart';
+import 'coverage.dart';
 import 'models.dart';
 
 /// A Supabase login: a short-lived access token (about an hour) plus the
@@ -368,6 +369,17 @@ class ApiClient {
       body: args ?? const {},
     );
     return Map<String, dynamic>.from(result as Map);
+  }
+
+  /// Source coverage per category (sp_category_status). Empty on a database
+  /// that does not have the source registry yet.
+  Future<List<CategoryStatus>> categoryStatus() async {
+    final result = await _asUser('POST', '/rest/v1/rpc/sp_category_status', body: const {});
+    if (result is! List) return const [];
+    return [
+      for (final row in result)
+        if (row is Map) CategoryStatus.fromJson(Map<String, dynamic>.from(row)),
+    ];
   }
 
   // My Goals uses the existing authenticated request/refresh path.

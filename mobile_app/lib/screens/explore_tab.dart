@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/coverage.dart';
 import '../core/models.dart';
 import '../features/subscriptions/pro_tools.dart';
 import '../core/providers.dart';
@@ -136,10 +137,13 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
       (_, next) => _apply(next),
     );
 
-    final noSource =
-        _category == 'internship' ||
-        _category == 'quiz' ||
-        _category == 'scholarship';
+    final statuses = ref.watch(categoryStatusProvider).value ?? const {};
+    final empty = emptyStateFor(
+      label: _categoryLabel,
+      status: _category == null ? null : statuses[_category],
+      query: _query,
+      filtered: _filterCount > 0,
+    );
 
     return AnnotatedRegion(
       value: appSystemUi,
@@ -264,22 +268,11 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
                               ),
                         page: page,
                       ),
-                  emptyIcon: noSource
+                  emptyIcon: empty.noSource && _category != null
                       ? iconForCategory(_category!)
                       : Icons.search_off_rounded,
-                  emptyTitle: _query.isNotEmpty
-                      ? 'No results for "$_query"'
-                      : noSource
-                      ? 'No ${_categoryLabel.toLowerCase()} yet'
-                      : 'Nothing here yet',
-                  emptyMessage: _query.isNotEmpty
-                      ? 'Try a different word, or clear the filters.'
-                      : noSource
-                      ? 'Sources for ${_categoryLabel.toLowerCase()} are not connected yet. '
-                            'They will appear here as soon as they are.'
-                      : _filterCount > 0
-                      ? 'No matches. Change your filters or pull down to refresh.'
-                      : 'New items are collected every hour. Pull down to refresh.',
+                  emptyTitle: empty.title,
+                  emptyMessage: empty.message,
                 ),
               ),
             ],

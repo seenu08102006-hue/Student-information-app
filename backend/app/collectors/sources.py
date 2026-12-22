@@ -52,6 +52,8 @@ def squeeze(value: str, limit: int = 600) -> str:
 class DevpostCollector(Collector):
     name = "devpost"
     trusted_hosts = ("devpost.com",)
+    categories = ("hackathon",)
+    website_url = "https://devpost.com/hackathons"
     label = "Devpost hackathons"
     interval_seconds = 600
     URL = "https://devpost.com/api/hackathons"
@@ -113,6 +115,8 @@ class DevpostCollector(Collector):
 class CodeforcesCollector(Collector):
     name = "codeforces"
     trusted_hosts = ("codeforces.com",)
+    categories = ("contest",)
+    website_url = "https://codeforces.com/contests"
     label = "Codeforces contests"
     interval_seconds = 900
     URL = "https://codeforces.com/api/contest.list"
@@ -161,6 +165,8 @@ class CodeforcesCollector(Collector):
 class HackerEarthCollector(Collector):
     name = "hackerearth"
     trusted_hosts = ("hackerearth.com",)
+    categories = ("hackathon", "contest")
+    website_url = "https://www.hackerearth.com/challenges/"
     label = "HackerEarth challenges"
     interval_seconds = 900
     URL = "https://www.hackerearth.com/chrome-extension/events/"
@@ -207,6 +213,9 @@ class ArxivCollector(Collector):
     interval_seconds = 3600
     URL = "https://export.arxiv.org/api/query"
     trusted_hosts = ("arxiv.org",)
+    categories = ("research",)
+    website_url = "https://arxiv.org"
+    attribution = "Thank you to arXiv for use of its open access interoperability."
 
     def __init__(self, category: str, domain_text: str) -> None:
         self.category = category
@@ -294,6 +303,9 @@ class RssCollector(Collector):
         self.category_hint = category_hint
         self.domain_text = domain_text
         self.interval_seconds = interval_seconds
+        self.source_type = "rss"
+        self.categories = (category_hint,) if category_hint else ("news",)
+        self.website_url = f"https://{urlparse(url).hostname}" if url.startswith("https://") else ""
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
         response = await polite_get(client, self.url)

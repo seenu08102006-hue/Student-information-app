@@ -37,6 +37,7 @@ EVENT_KEYS = {
     "category", "category_label", "domains", "domain_labels", "organizer",
     "location", "mode", "prize", "eligibility", "verified", "verification_note",
     "deadline", "starts_at", "published_at", "first_seen_at", "bookmarked", "score",
+    "updated_at", "last_verified_at",
 }
 USER_KEYS = {
     "id", "email", "name", "institution", "graduation_year", "domains", "categories",
@@ -142,7 +143,7 @@ def test_setup_is_repeatable(db_url):
     assert again.returncode == 0, again.stdout + again.stderr
 
 
-@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log"])
+@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs"])
 @pytest.mark.parametrize("role_is_user", [False, True])
 def test_no_table_is_reachable_through_the_api(conn, table, role_is_user):
     user = _signup(conn, "a@example.com") if role_is_user else None
@@ -911,3 +912,96 @@ def test_isolated_ai_staging_deployment():
             with pytest.raises(Hold, match="subscription testing"):
                 with c.transaction():
                     prepare(c, a)
+
+
+def test_feed_diagnosis_reports_counts_and_grants_only(conn):
+    import importlib.util
+
+    path = BACKEND / "deploy" / "diagnose_feed.py"
+    sys.path.insert(0, str(path.parent))
+    spec = importlib.util.spec_from_file_location("diagnose_feed", path)
+    diagnose = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(diagnose)
+
+    _event(conn, "Sample hackathon for the diagnosis test", "hackathon", ["ai"])
+    _event(conn, "Old sample paper", "research", ["ai"], days_old=400)
+    with conn.transaction():
+        lines = diagnose.report(conn)
+    text = "\n".join(lines)
+    hackathon = next(line for line in lines if line.startswith("hackathon"))
+    research = next(line for line in lines if line.startswith("research"))
+    assert hackathon.split()[1:3] == ["1", "1"]
+    assert research.split()[1:3] == ["1", "0"]  # older than the feed window
+    assert next(line for line in lines if line.startswith("internship")).split()[1:3] == ["0", "0"]
+    assert "rpc sp_events_filtered" in text and "student=True anonymous=False" in text
+    assert "Sample hackathon" not in text  # counts only, never row contents
+
+
+def _run(conn, source: str, *, ok: bool, minutes_ago: int, found: int = 5) -> None:
+    conn.execute(
+        """insert into public.collector_runs (source, started_at, finished_at, found, inserted, error)
+           values (%s, now() - make_interval(mins => %s), now() - make_interval(mins => %s), %s, 0, %s)""",
+        (source, minutes_ago + 1, minutes_ago, found, None if ok else "boom"),
+    )
+
+
+def test_registry_is_synced_from_the_coded_collectors(conn):
+    rows = {r[0]: r[1:] for r in conn.execute(
+        "select id, categories, source_type, enabled, permission_status, website_url from public.sp_sources"
+    ).fetchall()}
+    assert rows["devpost"][0] == ["hackathon"] and rows["devpost"][1] == "api"
+    assert rows["codeforces"][0] == ["contest"]
+    assert rows["arxiv_cs_ai"][0] == ["research"]
+    assert rows["github_blog"][0] == ["news"] and rows["github_blog"][1] == "rss"
+    assert all(r[2] and r[3] == "permitted" for r in rows.values())
+    assert all(r[4] == "" or r[4].startswith("https://") for r in rows.values())
+
+
+def test_admin_choices_survive_a_schema_reapply(db_url, conn):
+    conn.execute("update public.sp_sources set enabled = false where id = 'codeforces'")
+    assert _setup(db_url).returncode == 0
+    assert conn.execute("select enabled from public.sp_sources where id = 'codeforces'").fetchone()[0] is False
+    conn.execute("update public.sp_sources set enabled = true where id = 'codeforces'")
+
+
+def test_health_comes_from_the_collector_run_log(conn):
+    conn.execute("delete from public.collector_runs")
+    _run(conn, "codeforces", ok=True, minutes_ago=5)
+    _run(conn, "devpost", ok=True, minutes_ago=50)
+    for m in (30, 20, 10):
+        _run(conn, "devpost", ok=False, minutes_ago=m)
+    _run(conn, "hackerearth", ok=True, minutes_ago=40)
+    _run(conn, "hackerearth", ok=False, minutes_ago=4)
+    conn.execute("select public.sp_sources_refresh_health()")
+    health = dict(conn.execute("select id, health from public.sp_sources").fetchall())
+    fails = dict(conn.execute("select id, consecutive_failures from public.sp_sources").fetchall())
+    assert health["codeforces"] == "healthy" and fails["codeforces"] == 0
+    assert health["devpost"] == "failing" and fails["devpost"] == 3
+    assert health["hackerearth"] == "degraded" and fails["hackerearth"] == 1
+    assert health["github_blog"] == "unknown"
+    conn.execute("delete from public.collector_runs")
+
+
+def test_category_status_is_backend_truth_and_signed_in_only(conn):
+    conn.execute("delete from public.collector_runs")
+    _run(conn, "codeforces", ok=True, minutes_ago=5)
+    conn.execute("select public.sp_sources_refresh_health()")
+    _event(conn, "Sample contest for the status test", "contest", ["cse"])
+    user = _signup(conn, "status@example.com")
+    data = _as(conn, user, "select public.sp_category_status()")
+    by = {row["category"]: row for row in data}
+    assert set(by) >= {"hackathon", "contest", "quiz", "internship", "research", "news",
+                       "workshop", "conference", "scholarship"}
+    assert by["contest"]["sources"] >= 1 and by["contest"]["healthy"] == 1
+    assert by["contest"]["items"] == 1 and by["contest"]["last_success_at"]
+    assert by["internship"]["sources"] == 0 and by["internship"]["items"] == 0
+    # An administrator switching a source off removes it from coverage at once.
+    conn.execute("update public.sp_sources set enabled = false where id = 'codeforces'")
+    by = {row["category"]: row for row in _as(conn, user, "select public.sp_category_status()")}
+    assert by["contest"]["healthy"] == 0
+    conn.execute("update public.sp_sources set enabled = true where id = 'codeforces'")
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, None, "select public.sp_category_status()")
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, user, "select public.sp_sources_refresh_health()")
+    conn.execute("delete from public.collector_runs")
