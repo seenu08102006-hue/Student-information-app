@@ -33,3 +33,19 @@ grant usage on schema public to anon, authenticated;
 alter default privileges in schema public grant all on tables to anon, authenticated;
 alter default privileges in schema public grant all on sequences to anon, authenticated;
 alter default privileges in schema public grant all on functions to anon, authenticated;
+
+
+-- Supabase Realtime's realtime.send(), recording what would be broadcast.
+create schema if not exists realtime;
+create table realtime.sent (
+    id       bigserial primary key,
+    payload  jsonb,
+    event    text,
+    topic    text,
+    private  boolean,
+    sent_at  timestamptz not null default now()
+);
+create function realtime.send(payload jsonb, event text, topic text, private boolean default true)
+returns void language sql as $$
+    insert into realtime.sent (payload, event, topic, private) values (payload, event, topic, private)
+$$;

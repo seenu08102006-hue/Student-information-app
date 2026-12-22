@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/coverage.dart';
+import '../core/live_feed.dart';
 import '../core/models.dart';
 import '../features/subscriptions/pro_tools.dart';
 import '../core/providers.dart';
@@ -95,6 +96,9 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
     });
   }
 
+  // Bumped to reload the list when the student taps "new opportunities".
+  int _refreshTick = 0;
+
   int get _filterCount =>
       [_domain, _mode, _dates].where((v) => v != null).length;
 
@@ -138,6 +142,7 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
     );
 
     final statuses = ref.watch(categoryStatusProvider).value ?? const {};
+    final live = ref.watch(liveFeedProvider);
     final empty = emptyStateFor(
       label: _categoryLabel,
       status: _category == null ? null : statuses[_category],
@@ -240,10 +245,20 @@ class _ExploreTabState extends ConsumerState<ExploreTab> {
                   ],
                 ),
               ),
+              if (live.hasNews)
+                NewItemsBanner(
+                  label: live.bannerText,
+                  onTap: () {
+                    ref.read(liveFeedProvider.notifier).consume();
+                    ref.invalidate(categoryStatusProvider);
+                    setState(() => _refreshTick++);
+                  },
+                ),
               Expanded(
                 child: PagedEventList(
                   key: ValueKey((
                     'explore',
+                    _refreshTick,
                     _query,
                     _category,
                     _domain,

@@ -1069,3 +1069,38 @@ def test_lifecycle_status_and_discovery_visibility(conn):
     user = _signup(conn, "life@example.com")
     shown = _as(conn, user, "select public.sp_event(%s)", (open_,))
     assert shown["status"] == "registration_open" and "closed_at" in shown
+
+
+def test_new_and_changed_opportunities_are_broadcast_but_routine_checks_are_not(conn):
+    conn.execute("delete from realtime.sent")
+    event_id = _event(conn, "Sample live hackathon", "hackathon", ["ai"], deadline_in_days=10)
+    sent = conn.execute("select payload, event, topic, private from realtime.sent").fetchall()
+    assert len(sent) == 1
+    payload, event, topic, private = sent[0]
+    assert (event, topic, private) == ("opportunities_changed", "opportunities", True)
+    assert payload["kind"] == "insert" and payload["ids"] == [event_id]
+    assert payload["categories"] == ["hackathon"]
+    assert set(payload) == {"kind", "ids", "categories", "at"}  # no student data
+
+    conn.execute("delete from realtime.sent")
+    conn.execute("update public.events set last_verified_at = now() where id = %s", (event_id,))
+    assert conn.execute("select count(*) from realtime.sent").fetchone()[0] == 0
+
+    conn.execute("update public.events set version_hash = 'changed', deadline = deadline + interval '5 days' where id = %s", (event_id,))
+    conn.execute("update public.events set closed_at = now() where id = %s", (event_id,))
+    kinds = [r[0]["kind"] for r in conn.execute("select payload from realtime.sent order by id").fetchall()]
+    assert kinds == ["update", "update"]
+
+
+def test_a_broken_realtime_never_fails_ingestion(conn):
+    conn.execute("alter function realtime.send(jsonb, text, text, boolean) rename to send_off")
+    conn.execute(
+        "create function realtime.send(payload jsonb, event text, topic text, private boolean default true) "
+        "returns void language plpgsql as $$ begin raise exception 'realtime down'; end $$"
+    )
+    try:
+        event_id = _event(conn, "Sample during outage", "news", ["ai"])
+        assert conn.execute("select count(*) from public.events where id = %s", (event_id,)).fetchone()[0] == 1
+    finally:
+        conn.execute("drop function realtime.send(jsonb, text, text, boolean)")
+        conn.execute("alter function realtime.send_off(jsonb, text, text, boolean) rename to send")

@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/actions.dart';
 import '../core/brand.dart';
+import '../core/live_feed.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../ui/theme.dart';
@@ -165,6 +166,13 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<LiveFeed>(liveFeedProvider, (_, next) {
+      if (next.updatedIds.contains(widget.eventId) && mounted) _load();
+    });
+    return _build(context);
+  }
+
+  Widget _build(BuildContext context) {
     final event = _event;
     return PopScope<Event>(
       canPop: false,

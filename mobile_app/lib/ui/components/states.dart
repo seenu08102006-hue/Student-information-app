@@ -332,3 +332,36 @@ class LoadingSkeleton extends StatelessWidget {
     );
   }
 }
+
+/// A small, non-blocking "5 new opportunities" pill. Tapping it shows the
+/// latest results; the student's place in the list is untouched until then.
+class NewItemsBanner extends StatelessWidget {
+  const NewItemsBanner({super.key, required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Semantics(
+          liveRegion: true,
+          button: true,
+          label: '$label. Tap to show.',
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(48, 40),
+              tapTargetSize: MaterialTapTargetSize.padded,
+              shape: const StadiumBorder(),
+            ),
+            onPressed: onTap,
+            icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+            label: Text(label),
+          ),
+        ),
+      ),
+    );
+  }
+}

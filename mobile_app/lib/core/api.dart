@@ -210,6 +210,15 @@ class ApiClient {
     return _unwrap(response);
   }
 
+  /// The signed-in student's access token, renewed first if it is about to
+  /// expire. Null when signed out. Used by the Realtime connection.
+  Future<String?> freshAccessToken() async {
+    final session = _session;
+    if (session == null) return null;
+    if (session.expiresSoon) await _refresh();
+    return _session?.accessToken;
+  }
+
   /// A request with only the public key (sign-in, sign-up, codes).
   Future<dynamic> _asGuest(
     String method,

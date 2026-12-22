@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/coverage.dart';
+import '../core/live_feed.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
 import '../core/recommendations.dart';
@@ -209,6 +210,7 @@ class HomeTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(sessionProvider.select((s) => s.user));
     final statuses = ref.watch(categoryStatusProvider).value ?? const {};
+    final live = ref.watch(liveFeedProvider);
     final hackathonsEmpty = emptyStateFor(label: 'Hackathons', status: statuses['hackathon']);
     final internshipsEmpty = emptyStateFor(label: 'Internships', status: statuses['internship']);
     final shell = StatefulNavigationShell.maybeOf(context);
@@ -241,6 +243,16 @@ class HomeTab extends ConsumerWidget {
                   ),
                 ),
               ),
+              if (live.hasNews)
+                SliverToBoxAdapter(
+                  child: NewItemsBanner(
+                    label: live.bannerText,
+                    onTap: () {
+                      ref.read(liveFeedProvider.notifier).consume();
+                      _refresh(ref);
+                    },
+                  ),
+                ),
               const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: AssistantEntry())),
               if (user != null && user.profileIncomplete)
                 SliverToBoxAdapter(
