@@ -127,3 +127,30 @@ def test_listener_warms_up_and_joins_again_against_a_local_server():
     assert listener.status == "joined" and len(listener.refusals) == 1
     assert listener.first_after(5, 0.0) is not None
     assert seen == [(lt.TOPIC, "phx_join"), (KEEPALIVE_TOPIC, "phx_join"), (lt.TOPIC, "phx_join")]
+
+
+def test_requests_are_retried_on_server_errors_only():
+    import httpx
+
+    calls = []
+
+    def responder(codes):
+        async def send():
+            code = codes[len(calls)]
+            calls.append(code)
+            return httpx.Response(code, request=httpx.Request("GET", "https://api.example/x"))
+        return send
+
+    assert asyncio.run(lt.with_retries(responder([502, 503, 200]), pause=0)).status_code == 200
+    calls.clear()
+    try:
+        asyncio.run(lt.with_retries(responder([401, 200]), pause=0))
+        raise AssertionError("a 401 must not be retried")
+    except httpx.HTTPStatusError:
+        assert calls == [401]
+    calls.clear()
+    try:
+        asyncio.run(lt.with_retries(responder([502, 502]), attempts=2, pause=0))
+        raise AssertionError("gives up after the last attempt")
+    except httpx.HTTPStatusError:
+        assert calls == [502, 502]

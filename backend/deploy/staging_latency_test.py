@@ -81,6 +81,22 @@ def pick_service_key(keys: list[dict]) -> str | None:
     return None
 
 
+async def with_retries(send, attempts: int = 4, pause: float = 3.0):
+    """Send a request, retrying network errors and 5xx answers (the
+    Management API answered 502 once on 2026-12-22); other errors raise."""
+    for attempt in range(1, attempts + 1):
+        try:
+            response = await send()
+            if response.status_code < 500 or attempt == attempts:
+                response.raise_for_status()
+                return response
+        except httpx.TransportError:
+            if attempt == attempts:
+                raise
+        await asyncio.sleep(pause * attempt)
+    raise RuntimeError("unreachable")
+
+
 class Listener:
     """The app's Realtime subscription, recording when each broadcast arrives."""
 
@@ -210,12 +226,30 @@ async def run(db, base: str, anon: str, management_token: str, rows: list[str]) 
         listener = Listener()
         listening = None
         try:
+            # ---- Realtime's message partitions, before and after a keep-alive --
+            from app.services.realtime_keepalive import socket_url, touch
+
+            def partitions() -> str:
+                try:
+                    found = sql("select string_agg(c.relname, ', ' order by c.relname) from pg_inherits i "
+                                "join pg_class c on c.oid = i.inhrelid "
+                                "where i.inhparent = 'realtime.messages'::regclass")
+                    return found[0] if found and found[0] else "none"
+                except Exception as exc:  # noqa: BLE001
+                    return f"not readable ({type(exc).__name__})"
+
+            before = await asyncio.to_thread(partitions)
+            warmed = await touch(base, anon)
+            after = await asyncio.to_thread(partitions)
+            rows.append(f"| setup | message partitions before: {before}; keep-alive join: {warmed}; "
+                        f"after: {after} | | | |")
+
             # ---- a temporary signed-in student --------------------------------
             token = None
             try:
-                listed = await http.get(f"{MANAGEMENT}/projects/{REF}/api-keys", params={"reveal": "true"},
-                                        headers={"Authorization": f"Bearer {management_token}"})
-                listed.raise_for_status()
+                listed = await with_retries(lambda: http.get(
+                    f"{MANAGEMENT}/projects/{REF}/api-keys", params={"reveal": "true"},
+                    headers={"Authorization": f"Bearer {management_token}"}))
                 service_key = pick_service_key(listed.json())
                 if service_key and os.environ.get("GITHUB_ACTIONS"):
                     print(f"::add-mask::{service_key}")
@@ -223,36 +257,21 @@ async def run(db, base: str, anon: str, management_token: str, rows: list[str]) 
                     raise RuntimeError("no secret key in the Management API answer")
                 email = f"studentsphere-latency-{run_id}@example.com"
                 password = secrets.token_urlsafe(24)
-                made = await http.post(f"{base}/auth/v1/admin/users", headers=key_headers(service_key),
-                                       json={"email": email, "password": password, "email_confirm": True,
-                                             "user_metadata": {"name": "Staging latency test"}})
-                made.raise_for_status()
+                made = await with_retries(lambda: http.post(
+                    f"{base}/auth/v1/admin/users", headers=key_headers(service_key),
+                    json={"email": email, "password": password, "email_confirm": True,
+                          "user_metadata": {"name": "Staging latency test"}}), attempts=2)
                 user_id = made.json()["id"]
-                session = await http.post(f"{base}/auth/v1/token", params={"grant_type": "password"},
-                                          headers={"apikey": anon}, json={"email": email, "password": password})
-                session.raise_for_status()
+                session = await with_retries(lambda: http.post(
+                    f"{base}/auth/v1/token", params={"grant_type": "password"},
+                    headers={"apikey": anon}, json={"email": email, "password": password}))
                 token = session.json()["access_token"]
             except Exception as exc:  # noqa: BLE001
+                first_line = (str(exc).splitlines() or [""])[0][:120]
                 rows.append(f"| setup | FAILED: test student not available ({type(exc).__name__}: "
-                            f"{str(exc)[:120]}); broadcasts not measured | | | |")
+                            f"{first_line}); broadcasts not measured | | | |")
                 ok = False
             if token:
-                from app.services.realtime_keepalive import socket_url, touch
-
-                def partitions() -> str:
-                    try:
-                        found = sql("select string_agg(c.relname, ', ' order by c.relname) from pg_inherits i "
-                                    "join pg_class c on c.oid = i.inhrelid "
-                                    "where i.inhparent = 'realtime.messages'::regclass")
-                        return (found[0] if found and found[0] else "none")
-                    except Exception as exc:  # noqa: BLE001
-                        return f"not readable ({type(exc).__name__})"
-
-                before = await asyncio.to_thread(partitions)
-                warmed = await touch(base, anon)
-                after = await asyncio.to_thread(partitions)
-                rows.append(f"| setup | message partitions before: {before}; keep-alive join: {warmed}; "
-                            f"after: {after} | | | |")
                 listening = asyncio.create_task(listener.run(socket_url(base, anon), token))
                 try:
                     await asyncio.wait_for(listener.joined.wait(), 40)

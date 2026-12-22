@@ -25,7 +25,7 @@ never overwrites those two columns.
 | Internships | Ashby Job Postings API: Notion, Ramp, Perplexity, Replit | Employer-published public API, no key | New. Internships only; the separate apply link is kept; stipend shown only when the employer publishes it |
 | Conferences | ccf-deadlines (github.com/ccfddl/ccf-deadlines, MIT) | Open dataset, one archive a day with ETag | New. Academic calls for papers with a future deadline (107 on 2026-12-23); deadlines converted from AoE/UTC offsets/PT; field and CCF/CORE rankings shown |
 | Conferences | confs.tech (github.com/tech-conferences/conference-data, MIT) | Open dataset, one archive a day with ETag | New. Developer conferences this year and next that are online or in India (56); open calls for talks shown |
-| Quizzes, scholarships, workshops, hackathons, contests, internships | AICTE notices (aicte.gov.in/rss.xml) | Official RSS | New. Only notices that are plainly student opportunities; approvals, norms and faculty programmes are dropped. A notice matching several kinds goes to the admin category check |
+| Quizzes, scholarships, workshops, hackathons, contests, internships | AICTE notices (aicte.gov.in/rss.xml) | Official RSS | New. Only notices that are plainly student opportunities; approvals, norms and faculty programmes are dropped. A notice matching several kinds goes to the admin category check. Answers 403 to GitHub's servers outside India (seen 2026-12-22), 200 from India: collected only when collection runs in India |
 
 Dry run (no database): Rubrik 8, Stripe 15, Paytm 9 internships; AWS 40,
 Android 20, OpenAI 40 news items; all links on the source's own site.
@@ -120,7 +120,7 @@ that adds a hub can be subscribed with
 | News | 10 feeds | Listings |
 | Internship | 18 employer boards (Greenhouse, Lever, Ashby), AICTE notices | Listings |
 | Conference | ccf-deadlines, confs.tech | Listings (new) |
-| Quiz, scholarship, workshop | AICTE notices | Only when AICTE posts such a notice, so often empty for days. Students can tap "Notify me when available"; organizers and reviewed suggestions also fill them |
+| Quiz, scholarship, workshop | AICTE notices | Only when collection runs in India (AICTE refuses GitHub's servers) and AICTE posts such a notice, so often empty for days. Students can tap "Notify me when available"; organizers and reviewed suggestions also fill them |
 
 Every category now has at least one live source, so the app no longer says
 "no source connected" anywhere; an empty category says its sources have

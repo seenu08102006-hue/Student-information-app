@@ -42,3 +42,24 @@ Staging after the first refresh with this branch (35 sources, all ok,
 | Hackathon | 18 |
 | Contest | 12 |
 | Quiz, workshop, conference, scholarship | 0 (no permitted source; awaiting permission or organizers) |
+
+## Observed 2026-12-22, with the new sources
+
+Staging, run 51092875534 (42 sources: 672 found, 156 new, 9 answered "not
+modified", 1 failed):
+
+| Category | Items | Sources |
+|---|---|---|
+| Internship | 177 | 18 employer boards (Greenhouse, Lever, Ashby) |
+| Conference | 141 | ccf-deadlines 107, confs.tech 34 distinct |
+| News | 272 | 10 feeds |
+| Research | 169 | arXiv x8 |
+| Hackathon | 18 | Devpost, HackerEarth |
+| Contest | 12 | Codeforces, HackerEarth |
+| Quiz, workshop, scholarship | 0 | AICTE notices failed: 403 Forbidden to GitHub's runner |
+
+AICTE answers 403 to GitHub's servers (outside India) and 200 from India;
+see REALTIME_ENGINE_SETUP.md, "Running collection continuously". It shows as
+failing in Admin until collection also runs in India; the circuit breaker
+limits retries to one every 6 hours after five failures.
+

@@ -101,6 +101,33 @@ arXiv hourly, Devpost every 10 minutes), pushed content is processed every
 5 seconds, and Firebase pushes go out as they fall due. The hourly GitHub
 run stays as the backup. Nothing is paid for or started automatically.
 
+Where it runs matters for one source: aicte.gov.in answers 403 Forbidden to
+GitHub's servers (outside India) and 200 from India. Quizzes, scholarships
+and workshops come only from AICTE notices today, so they stay empty until
+collection also runs on a machine in India (this PC, or a server in an
+Indian region). Nothing is done to get around the block.
+
+## Live updates need connected clients (Supabase Realtime)
+
+Database broadcasts are stored in `realtime.messages`, which Supabase
+partitions by day. Realtime creates those partitions only for projects
+whose clients join channels (the first join after its start-up, then a
+janitor every few hours for projects connected since its previous run);
+`realtime.send` never creates them. Found on staging on 2026-12-22: no
+client had ever joined, so there were no partitions, every broadcast was
+dropped, and private joins were refused with "MissingPartition".
+
+- `python -m app.cli realtime-keepalive` (reads `SUPABASE_URL`,
+  `SUPABASE_ANON_KEY`) joins a public, empty channel once: no data, nothing
+  about students. Staging runs it before collecting; `collect.yml` runs it
+  hourly once this branch reaches production.
+- The app answers a "MissingPartition" refusal the same way (public join,
+  then a fresh private join), so it repairs this by itself, and a refused
+  join is retried instead of leaving a silent connection.
+- Check at any time:
+  `select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'realtime.messages'::regclass;`
+  should list yesterday through three days ahead.
+
 ## Push notifications (needs Firebase)
 
 1. Create a Firebase project, add the Android app (package
@@ -128,7 +155,8 @@ then deleted. Delete the variable afterwards.
 ## Production rollout (needs your explicit approval; not done)
 
 1. Merge into `main`. The hourly production run applies the Alembic and
-   Supabase migrations on its next run (schema first).
+   Supabase migrations on its next run (schema first), and from then on also
+   keeps Realtime ready (see above).
 2. Deploy the two Edge Functions to production.
 3. Release the app (a push of `mobile_app/**` to `main` publishes an APK).
 4. Optionally start the worker and configure Firebase.
