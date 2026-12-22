@@ -880,3 +880,34 @@ def test_personal_ai_extract_summary_and_binary_grade(conn,ai_students):
     assert manage(a,"quiz_result",{"thread_id":thread,"quiz_id":key})["result"]==result
     manage(a,"delete",{"thread_id":thread})
     assert conn.execute("select count(*) from sp_assistant_summaries where thread_id=%s",(thread,)).fetchone()[0]==0
+
+
+def test_isolated_ai_staging_deployment():
+    """Exercise the new additive deployment against its own disposable database."""
+    from contextlib import contextmanager
+    from deploy.ai_staging import Hold, activate, check_permissions, prepare, setting
+
+    with contextmanager(db_url.__wrapped__)() as url:
+        with psycopg.connect(url, autocommit=True) as c:
+            a = _signup(c, "staging-fixture@example.invalid")
+            b = _signup(c, "staging-other@example.invalid")
+            c.execute("update auth.users set email_confirmed_at=now() where id=%s", (a,))
+            # Confirm migration and activation do not modify an existing goal.
+            goal = _create_goal(c, a, 7)["id"]
+            before = c.execute("select to_jsonb(g) from sp_goals g where id=%s", (goal,)).fetchone()
+            with c.transaction():
+                prepare(c, a)
+                assert setting(c, "assistant_v2_enabled") == (False,)
+                check_permissions(c)
+                activate(c, a)
+            assert _as(c, a, "select sp_assistant_manage('settings')")["enabled"]
+            assert not _as(c, b, "select sp_assistant_manage('settings')")["enabled"]
+            assert not _as(c, a, "select sp_billing_status()")["payments_enabled"]
+            assert c.execute("select to_jsonb(g) from sp_goals g where id=%s", (goal,)).fetchone() == before
+            with pytest.raises(Hold, match="Existing AI pilot"):
+                with c.transaction():
+                    prepare(c, b)
+            c.execute("update sp_settings set value='true' where key='play_test_mode'")
+            with pytest.raises(Hold, match="subscription testing"):
+                with c.transaction():
+                    prepare(c, a)

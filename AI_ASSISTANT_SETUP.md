@@ -109,7 +109,13 @@ pointing to a disposable Postgres instance, never to a live database.
 checks Node, Deno and Flutter; backend.yml tests SQL setup and all migrations.
 CI never deploys functions or sends requests to an actual AI provider.
 
-## Isolated staging deployment (manual, only with a disposable staging DB)
+## Isolated staging deployment
+
+Prefer the guarded branch-only `personal-ai-staging.yml` workflow documented
+in [STAGING_COMPLETION.md](STAGING_COMPLETION.md). It requires rotated
+credentials and explicit staging readiness, checks SQL privileges before
+enabling a zero-cost fixture, and refuses existing subscription tests.
+The following manual steps remain a reference for separate disposable projects.
 
 1. Verify Supabase dashboard project reference matches staging, **not**
    production. Rotate any credentials previously pasted in chat. Use a fresh
