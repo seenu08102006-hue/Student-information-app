@@ -309,3 +309,7 @@ begin
 end $$;
 revoke all on function public.sp_submit_opportunity(jsonb) from public, anon;
 grant execute on function public.sp_submit_opportunity(jsonb) to authenticated;
+
+-- Edge Functions call these with the service role, explicitly.
+grant execute on function public.sp_publisher_secret(uuid) to service_role;
+grant execute on function public.sp_publisher_publish(uuid, text, jsonb, timestamptz) to service_role;

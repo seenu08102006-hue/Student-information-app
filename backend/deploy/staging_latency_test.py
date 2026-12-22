@@ -100,6 +100,25 @@ def main() -> int:
                 status, data, round_trip = post(endpoint, publisher, secret, payload)
                 if status != 200:
                     rows.append(f"| {label} | FAILED: HTTP {status} {data.get('error', '')} | | |")
+                    # Same call straight to the database, to show its own message.
+                    try:
+                        from psycopg.types.json import Jsonb
+                        db.execute(
+                            "select public.sp_publisher_publish(%s, %s, %s, now())",
+                            (publisher, payload["delivery_id"] + "-direct", Jsonb(payload)),
+                        )
+                        rows.append("| diagnosis | the direct database call succeeded | | |")
+                    except Exception as exc:  # noqa: BLE001 - our own error text
+                        first = str(exc).splitlines()[0][:200]
+                        rows.append(f"| diagnosis | {type(exc).__name__}: {first} | | |")
+                    try:
+                        grant = db.execute(
+                            "select has_function_privilege('service_role', "
+                            "'public.sp_publisher_publish(uuid, text, jsonb, timestamptz)', 'execute')"
+                        ).fetchone()[0]
+                        rows.append(f"| diagnosis | service_role may execute publish: {grant} | | |")
+                    except Exception:  # noqa: BLE001
+                        pass
                     ok = False
                     break
                 event_ids.add(data.get("event_id"))

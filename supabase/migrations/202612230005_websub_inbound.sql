@@ -59,3 +59,8 @@ begin
     return v_id;
 end $$;
 revoke all on function public.sp_inbound_add(text, text, timestamptz) from public, anon, authenticated;
+
+-- Edge Functions call these with the service role, explicitly.
+grant execute on function public.sp_websub_verify(text, text, text, integer) to service_role;
+grant execute on function public.sp_websub_secret(text) to service_role;
+grant execute on function public.sp_inbound_add(text, text, timestamptz) to service_role;
