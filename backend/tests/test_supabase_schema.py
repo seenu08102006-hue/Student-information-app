@@ -1001,8 +1001,15 @@ def test_category_status_is_backend_truth_and_signed_in_only(conn):
     assert by["contest"]["sources"] >= 1 and by["contest"]["healthy"] == 1
     assert by["contest"]["items"] == 1 and by["contest"]["last_success_at"]
     assert by["internship"]["sources"] >= 1  # employer job boards
+    assert by["scholarship"]["sources"] >= 1  # AICTE notices
+    # With its sources switched off, a category reports none connected and
+    # still counts the candidates awaiting permission.
+    conn.execute("update public.sp_sources set enabled = false where 'scholarship' = any(categories) "
+                 "and permission_status = 'permitted'")
+    by = {row["category"]: row for row in _as(conn, user, "select public.sp_category_status()")}
     assert by["scholarship"]["sources"] == 0 and by["scholarship"]["pending"] >= 1
     assert by["scholarship"]["items"] == 0
+    conn.execute("update public.sp_sources set enabled = true where permission_status = 'permitted'")
     # An administrator switching a source off removes it from coverage at once.
     conn.execute("update public.sp_sources set enabled = false where id = 'codeforces'")
     by = {row["category"]: row for row in _as(conn, user, "select public.sp_category_status()")}
@@ -1440,7 +1447,7 @@ def test_admin_overview_counts_and_alerts_without_student_data(conn):
     assert any("Codeforces" in a for a in data["alerts"])
     assert any(a.startswith("No collection succeeded") for a in data["alerts"])
     by_cat = {c["category"]: c for c in data["coverage"]}
-    assert by_cat["hackathon"]["items"] >= 1 and by_cat["scholarship"]["sources"] == 0
+    assert by_cat["hackathon"]["items"] >= 1 and by_cat["scholarship"]["sources"] >= 1
     assert data["domains"]["ai"] >= 1
     text = json.dumps(data)
     assert "private-student@example.com" not in text and "Private Name" not in text

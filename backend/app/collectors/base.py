@@ -33,6 +33,9 @@ class RawItem:
     extra_text: str = field(default="", repr=False)
     # The official application page, only when the source states it.
     application_url: str = ""
+    # For open datasets that list other organizers' events: what the listing
+    # is, shown instead of a generic "not verified" reason.
+    listing_note: str = ""
 
     def searchable(self) -> str:
         return " ".join(

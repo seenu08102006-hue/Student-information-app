@@ -89,6 +89,8 @@ def build_event(item: RawItem, source: str, trusted_hosts: tuple[str, ...]) -> E
     domains = classify_domains(text)
     mode = detect_mode(text) or ("online" if item.location.lower() == "online" else "")
     verified, note = verify(item.url.strip(), trusted_hosts)
+    if not verified and not trusted_hosts and item.listing_note:
+        note = item.listing_note
     is_opportunity = category in OPPORTUNITY_CATEGORIES
 
     event = Event(

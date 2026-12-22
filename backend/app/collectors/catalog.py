@@ -38,8 +38,15 @@ CANDIDATES: list[dict] = [
      "permission_note": "Official API requires an account API key (answered 401 without one)."},
     # Quizzes
     {"id": "mygov_quiz", "name": "MyGov Quiz", "website_url": "https://quiz.mygov.in",
-     "categories": ["quiz"], "source_type": "page", "permission_status": "awaiting_permission",
-     "permission_note": "No feed found (tested RSS address returned 404)."},
+     "categories": ["quiz"], "source_type": "page", "permission_status": "unsupported",
+     "permission_note": "No feed; quiz terms say access is only through the MyGov platform."},
+    {"id": "pib_press_releases", "name": "PIB press releases", "website_url": "https://pib.gov.in",
+     "categories": ["scholarship", "internship", "quiz", "hackathon"], "source_type": "rss",
+     "permission_status": "unavailable",
+     "permission_note": "The RSS address serves Hindi releases only, whichever language is requested."},
+    {"id": "topcoder", "name": "Topcoder challenges", "website_url": "https://www.topcoder.com",
+     "categories": ["contest"], "source_type": "api", "permission_status": "unavailable",
+     "permission_note": "The public challenges API address answered 404 when tested."},
     # Internships
     {"id": "aicte_internship", "name": "AICTE Internship Portal", "website_url": "https://internship.aicte-india.org",
      "categories": ["internship"], "source_type": "page", "permission_status": "awaiting_permission",

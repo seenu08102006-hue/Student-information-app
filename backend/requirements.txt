@@ -17,3 +17,5 @@ feedparser>=6.0
 # --- instant push (Firebase). Optional: the server runs without a key ---
 google-auth>=2.30
 requests>=2.32
+# Open conference datasets publish YAML (parsed with safe_load only).
+pyyaml>=6.0
