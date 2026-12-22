@@ -14,7 +14,7 @@ deployed to production or released to students.
 | 3. Authorized sources | Done; three categories thin | Every category has a live source: +18 employer internship boards, +6 news feeds, 2 open conference datasets, official AICTE notices. Quizzes, scholarships and workshops come only from AICTE notices (often none for days); "Notify me when available", organizers and suggestions cover the gap. See SOURCE_INTEGRATIONS.md |
 | 4. Official links, actions | Done | Category buttons, separate verified application link, closed registration, copy/share, report broken link / incorrect info. Category-specific facts as the source states them (contest duration and division, hackathon themes, paper authors/DOI/PDF, internship team, work mode and published stipend, conference field and ranking, open calls for talks); "Also on ..." links for the same item on other sources |
 | 5. Updates, lifecycle | Done | Update detection on the same row; lifecycle status for every item; closed postings detected on complete listings; cancellations and postponements via organizers or admins |
-| 6. Realtime app updates | Done, not device-tested | Database broadcasts on a private Realtime topic; app client with reconnect and "N new opportunities" pill |
+| 6. Realtime app updates | Done; measured to a signed-in student | Database broadcasts on a private Realtime topic; app client with reconnect, refused-join recovery and "N new opportunities" pill. On staging a student session receives the broadcast 0.4-1.8 s after an organizer's request, all nine categories. Not yet watched on a phone |
 | 7. Fast collection | Done | Organizer webhook (measured on staging), WebSub receiver (no connected feed offers a hub), conditional requests, Retry-After, always-on worker (`run-worker`, Docker) |
 | 8. Notifications | Done; push needs Firebase | Server-planned outbox, digests, quiet hours, saved-item change alerts, online/in-person and up to five places, "Notify me when available" on an empty category. Delivered by the app's background check today; Firebase push when configured |
 | 9. Admin, organizers | Done | Admin overview, alerts and actions; organizer verification requests; reviewed student suggestions; category checks for items collection could not classify with confidence |
@@ -150,7 +150,8 @@ student (created and deleted through the Auth admin API, with the staging
 key read at run time from the Management API and masked) subscribes as the
 app does while a test-only organizer publishes one "[TEST]" item per
 category, extends and cancels one. Test items notify nobody, are hidden
-then deleted. Delete the variable afterwards.
+then deleted. Delete the variable afterwards. Last run: 2026-12-22,
+run 51096504270, all green (see REALTIME_PERFORMANCE_REPORT.md).
 
 ## Production rollout (needs your explicit approval; not done)
 
