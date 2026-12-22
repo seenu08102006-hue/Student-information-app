@@ -145,6 +145,8 @@ def _sync_candidates(conn) -> None:
 
 
 def _has_registry() -> bool:
+    if engine.dialect.name != "postgresql":
+        return False
     with engine.connect() as conn:
         return bool(conn.scalar(text("select to_regclass('public.sp_sources') is not null")))
 

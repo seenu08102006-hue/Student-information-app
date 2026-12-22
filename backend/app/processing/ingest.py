@@ -42,8 +42,8 @@ OPPORTUNITY_CATEGORIES = {
 # Fields a source may legitimately change after first publishing: a deadline
 # extension, a prize update, a corrected title, a moved venue.
 MUTABLE_FIELDS = (
-    "title", "summary", "short_summary", "url", "organizer", "location", "mode",
-    "prize", "eligibility", "deadline", "starts_at",
+    "title", "summary", "short_summary", "url", "application_url", "organizer", "location",
+    "mode", "prize", "eligibility", "deadline", "starts_at",
 )
 
 
@@ -99,6 +99,13 @@ def build_event(item: RawItem, source: str, trusted_hosts: tuple[str, ...]) -> E
         summary=item.summary.strip(),
         short_summary=short_summary(item.summary or item.title),
         url=item.url.strip()[:2048],
+        # Kept only if it is HTTPS on one of the source's own hosts.
+        application_url=(
+            item.application_url.strip()[:2048]
+            if item.application_url.strip().startswith("https://")
+            and verify(item.application_url.strip(), trusted_hosts)[0]
+            else ""
+        ),
         category=category,
         organizer=item.organizer.strip()[:300],
         location=item.location.strip()[:300],

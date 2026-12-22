@@ -191,7 +191,31 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-schema", action="store_true",
         help="only collect; do not apply schema or migrations (schema is deployed separately)",
     )
+    sub.add_parser(
+        "run-worker",
+        help="run collection continuously (each source on its own interval) and process pushed content",
+    )
+    ws = sub.add_parser("websub-subscribe", help="ask a WebSub hub to push a feed source's updates")
+    ws.add_argument("source")
+    ws.add_argument("hub")
+    ws.add_argument("functions_base", help="https://<project>.supabase.co")
     args = parser.parse_args(argv)
+    if args.command in ("run-worker", "websub-subscribe"):
+        import asyncio
+        import logging
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+        from .services import inbound
+
+        if args.command == "websub-subscribe":
+            print("Callback:", inbound.websub_subscribe(args.source, args.hub, args.functions_base))
+            print("Waiting for the hub to confirm; the subscription is active once it does.")
+            return 0
+        try:
+            asyncio.run(inbound.run_worker())
+        except KeyboardInterrupt:
+            pass
+        return 0
     if args.command in ("supabase-setup", "collect-once"):
         import logging
 

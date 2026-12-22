@@ -150,6 +150,9 @@ class Event(Base):
     # One or two sentences, for notifications and compact cards.
     short_summary: Mapped[str] = mapped_column(String(300), default="")
     url: Mapped[str] = mapped_column(String(2048))
+    # The official application / registration page when the source gives one
+    # separately from the announcement (url). Empty otherwise; never guessed.
+    application_url: Mapped[str] = mapped_column(String(2048), default="", server_default="")
     category: Mapped[str] = mapped_column(String(32), index=True)
     organizer: Mapped[str] = mapped_column(String(300), default="")
     location: Mapped[str] = mapped_column(String(300), default="")

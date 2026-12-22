@@ -310,7 +310,11 @@ class RssCollector(Collector):
 
     async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
         response = await polite_get(client, self.url, conditional=True)
-        parsed = feedparser.parse(response.text)
+        return self.parse(response.text)
+
+    def parse(self, text: str) -> list[RawItem]:
+        """Feed XML to items. Also used for content a WebSub hub pushes."""
+        parsed = feedparser.parse(text)
         items: list[RawItem] = []
         for entry in parsed.entries[:40]:
             title = strip_html(getattr(entry, "title", ""))
@@ -432,6 +436,7 @@ class LeverCollector(Collector):
                     location=location,
                     published_at=epoch_to_iso((job.get("createdAt") or 0) / 1000),
                     external_id=f"{self.company_id}:{job.get('id')}",
+                    application_url=job.get("applyUrl") or "",
                     category_hint="internship",
                     extra_text=f"internship {title} {categories.get('team') or ''} {location}",
                 )

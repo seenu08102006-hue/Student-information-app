@@ -31,6 +31,8 @@ class RawItem:
     external_id: str | None = None
     category_hint: str | None = None
     extra_text: str = field(default="", repr=False)
+    # The official application page, only when the source states it.
+    application_url: str = ""
 
     def searchable(self) -> str:
         return " ".join(

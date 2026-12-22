@@ -190,6 +190,7 @@ returns jsonb language sql stable set search_path = public, pg_temp as $$
         'summary', coalesce(e.summary, ''),
         'short_summary', coalesce(e.short_summary, ''),
         'url', e.url,
+        'application_url', coalesce(e.application_url, ''),
         'source', e.source,
         'source_label', coalesce(
             (select label from public.sp_labels where kind = 'source' and key = e.source),

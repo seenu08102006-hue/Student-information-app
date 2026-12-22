@@ -1,0 +1,30 @@
+# Always-on collection worker for Supabase mode (optional).
+#
+# Runs every source on its own allowed interval (fast sources every minute,
+# job boards hourly), processes content pushed by WebSub hubs every few
+# seconds, and keeps source health current. It never changes the schema:
+# deploy that with `python -m app.cli supabase-setup` (or the hourly job).
+#
+#   SUPABASE_DB_URL="postgresql://postgres.<ref>:<password>@<pooler>:5432/postgres?sslmode=require" \
+#     docker compose -f docker-compose.worker.yml up -d --build
+#
+# Any small always-on host works (a free-tier VM, a home server). Nothing here
+# is paid for or started automatically; GitHub Actions stays the hourly backup.
+services:
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.cli", "run-worker"]
+    environment:
+      DATABASE_URL: ${SUPABASE_DB_URL:?Set SUPABASE_DB_URL to the Session pooler address}
+      STUDENTPULSE_DATA_DIR: /data
+      # Scheduler resolution: a source never runs more often than its own
+      # min interval, but the loop checks who is due this often.
+      STUDENTPULSE_TICK: "15"
+    volumes:
+      - workerdata:/data
+    healthcheck:
+      disable: true
+
+volumes:
+  workerdata:

@@ -37,7 +37,7 @@ EVENT_KEYS = {
     "category", "category_label", "domains", "domain_labels", "organizer",
     "location", "mode", "prize", "eligibility", "verified", "verification_note",
     "deadline", "starts_at", "published_at", "first_seen_at", "bookmarked", "score",
-    "updated_at", "last_verified_at", "closed_at", "status",
+    "updated_at", "last_verified_at", "closed_at", "status", "application_url",
 }
 USER_KEYS = {
     "id", "email", "name", "institution", "graduation_year", "domains", "categories",
@@ -143,7 +143,7 @@ def test_setup_is_repeatable(db_url):
     assert again.returncode == 0, again.stdout + again.stderr
 
 
-@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs", "sp_event_reports", "source_cursors"])
+@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs", "sp_event_reports", "source_cursors", "sp_publishers", "sp_publisher_deliveries", "sp_publisher_requests", "sp_submissions", "sp_websub_subscriptions", "sp_inbound"])
 @pytest.mark.parametrize("role_is_user", [False, True])
 def test_no_table_is_reachable_through_the_api(conn, table, role_is_user):
     user = _signup(conn, "a@example.com") if role_is_user else None
@@ -1104,3 +1104,167 @@ def test_a_broken_realtime_never_fails_ingestion(conn):
     finally:
         conn.execute("drop function realtime.send(jsonb, text, text, boolean)")
         conn.execute("alter function realtime.send_off(jsonb, text, text, boolean) rename to send")
+
+
+def _admin(conn, email="admin@example.com") -> str:
+    user = _signup(conn, email)
+    conn.execute("update public.sp_profiles set role = 'owner' where user_id = %s", (user,))
+    return user
+
+
+def _publisher(conn, admin) -> tuple[str, str]:
+    made = _as(conn, admin, "select public.sp_admin_publisher_create('Sample University', "
+                            "'https://events.sample-univ.edu', array['sample-univ.edu'])")
+    return made["id"], made["signing_secret"]
+
+
+def _deliver(conn, pub, delivery, **payload):
+    from psycopg.types.json import Jsonb
+    return conn.execute(
+        "select public.sp_publisher_publish(%s, %s, %s, now())", (pub, delivery, Jsonb(payload))
+    ).fetchone()[0]
+
+
+def test_only_admins_register_publishers_and_secrets_stay_server_side(conn):
+    student = _signup(conn, "student@example.com")
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, student, "select public.sp_admin_publisher_create('X Org', 'https://x.org', array['x.org'])")
+    admin = _admin(conn)
+    pub, secret = _publisher(conn, admin)
+    assert len(secret) == 64
+    for user in (student, admin, None):
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn, user, "select public.sp_publisher_secret(%s)", (pub,))
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn, user, "select public.sp_publisher_publish(%s, 'delivery-01', '{}'::jsonb, now())", (pub,))
+    with pytest.raises(errors.InvalidParameterValue):
+        _as(conn, admin, "select public.sp_admin_publisher_create('Y Org', 'https://evil.example', array['y.org'])")
+
+
+def test_a_verified_organizer_publishes_updates_and_cancels(conn):
+    conn.execute("delete from realtime.sent")
+    pub, _ = _publisher(conn, _admin(conn))
+    first = _deliver(conn, pub, "delivery-0001", action="publish", external_id="hack-2027",
+                     title="Sample University AI Hackathon 2027", category="hackathon",
+                     url="https://events.sample-univ.edu/hack", application_url="https://apply.sample-univ.edu/hack",
+                     deadline="2030-01-10T18:00:00+05:30", domains=["ai", "medical", "nonsense"], mode="hybrid")
+    eid = first["event_id"]
+    row = conn.execute("select verified, application_url, deadline, source from public.events where id = %s", (eid,)).fetchone()
+    assert row[0] is True and row[1] == "https://apply.sample-univ.edu/hack" and row[3].startswith("publisher_")
+    doms = [r[0] for r in conn.execute("select domain from public.event_domains where event_id = %s order by rank", (eid,))]
+    assert set(doms) == {"ai", "medical"}
+    assert first["status"] == "registration_open"
+    assert conn.execute("select count(*) from realtime.sent").fetchone()[0] >= 1  # live to students
+    # A replayed delivery changes nothing.
+    again = _deliver(conn, pub, "delivery-0001", action="publish", external_id="hack-2027",
+                     title="Changed title", category="hackathon", url="https://events.sample-univ.edu/hack")
+    assert again["replayed"] is True
+    assert conn.execute("select title from public.events where id = %s", (eid,)).fetchone()[0].startswith("Sample University")
+    # Deadline extension updates the same row.
+    _deliver(conn, pub, "delivery-0002", action="update", external_id="hack-2027",
+             title="Sample University AI Hackathon 2027", category="hackathon",
+             url="https://events.sample-univ.edu/hack", deadline="2030-02-10T18:00:00+05:30")
+    assert conn.execute("select count(*) from public.events where source like 'publisher_%%'").fetchone()[0] == 1
+    assert conn.execute("select extract(month from deadline at time zone 'UTC') from public.events where id = %s", (eid,)).fetchone()[0] == 2
+    # Cancellation: status cancelled, gone from discovery.
+    assert _deliver(conn, pub, "delivery-0003", action="cancel", external_id="hack-2027")["status"] == "cancelled"
+    visible = {r[0] for r in conn.execute("select id from public.sp_recent_events()").fetchall()}
+    assert eid not in visible
+
+
+def test_publisher_payloads_are_validated(conn):
+    pub, _ = _publisher(conn, _admin(conn))
+    good = dict(action="publish", external_id="x-1", title="Sample Workshop on Robotics", category="workshop",
+                url="https://events.sample-univ.edu/w")
+    bad_cases = [
+        {**good, "url": "https://elsewhere.example/w"},
+        {**good, "url": "http://events.sample-univ.edu/w"},
+        {**good, "application_url": "https://phish.example/apply"},
+        {**good, "category": "party"},
+        {**good, "title": "Hi"},
+        {**good, "external_id": "bad id with spaces"},
+        {**good, "action": "delete_everything"},
+    ]
+    for i, payload in enumerate(bad_cases):
+        with pytest.raises(errors.InvalidParameterValue):
+            _deliver(conn, pub, f"bad-delivery-{i:03}", **payload)
+    with pytest.raises(errors.NoDataFound):
+        _deliver(conn, pub, "close-unknown", action="close", external_id="never-published")
+    conn.execute("update public.sp_publishers set status = 'suspended' where id = %s", (pub,))
+    with pytest.raises(errors.InsufficientPrivilege):
+        _deliver(conn, pub, "after-suspend", **good)
+
+
+def test_organizer_requests_and_student_submissions_wait_for_review(conn):
+    org = _signup(conn, "events@sample-univ.edu")
+    other = _signup(conn, "someone@gmail.com")
+    assert _as(conn, org, "select public.sp_request_publisher('Sample University', 'https://sample-univ.edu', 'sample-univ.edu')")["email_domain_match"] is True
+    assert _as(conn, other, "select public.sp_request_publisher('Sample University', 'https://sample-univ.edu', 'sample-univ.edu')")["email_domain_match"] is False
+    from psycopg.types.json import Jsonb
+    before = conn.execute("select count(*) from public.events").fetchone()[0]
+    result = _as(conn, other, "select public.sp_submit_opportunity(%s)",
+                 (Jsonb({"title": "Sample Coding Quiz", "url": "https://quiz.example.org/q", "category": "quiz"}),))
+    assert result["status"] == "pending"
+    assert conn.execute("select count(*) from public.events").fetchone()[0] == before  # not published
+    with pytest.raises(errors.InvalidParameterValue):
+        _as(conn, other, "select public.sp_submit_opportunity(%s)",
+            (Jsonb({"title": "Sample", "url": "http://insecure.example", "category": "quiz"}),))
+    for i in range(4):
+        _as(conn, other, "select public.sp_submit_opportunity(%s)",
+            (Jsonb({"title": f"Sample quiz {i}", "url": f"https://q{i}.example.org", "category": "quiz"}),))
+    with pytest.raises(errors.ProgramLimitExceeded):
+        _as(conn, other, "select public.sp_submit_opportunity(%s)",
+            (Jsonb({"title": "One too many", "url": "https://q9.example.org", "category": "quiz"}),))
+
+
+def test_websub_only_accepts_what_we_subscribed_to(conn):
+    conn.execute("delete from public.sp_inbound")
+    conn.execute("delete from public.sp_websub_subscriptions")
+    conn.execute(
+        "insert into public.sp_websub_subscriptions (source_id, hub_url, topic_url, secret) "
+        "values ('github_blog', 'https://hub.example.org/', 'https://github.blog/feed/', %s)", ("s" * 40,))
+    # Not active until the hub verifies the exact topic.
+    assert conn.execute("select public.sp_websub_secret('github_blog')").fetchone()[0] is None
+    with pytest.raises(errors.NoDataFound):
+        conn.execute("select public.sp_inbound_add('github_blog', '<feed/>', now())")
+    assert conn.execute("select public.sp_websub_verify('github_blog', 'https://evil.example/feed', 'subscribe', 600)").fetchone()[0] is False
+    assert conn.execute("select public.sp_websub_verify('github_blog', 'https://github.blog/feed/', 'subscribe', 600)").fetchone()[0] is True
+    assert conn.execute("select public.sp_websub_secret('github_blog')").fetchone()[0] == "s" * 40
+    inbound = conn.execute("select public.sp_inbound_add('github_blog', '<feed/>', now())").fetchone()[0]
+    assert inbound > 0
+    user = _signup(conn, "ws@example.com")
+    for fn in ("select public.sp_websub_secret('github_blog')",
+               "select public.sp_inbound_add('github_blog', 'x', now())",
+               "select public.sp_websub_verify('github_blog', 'https://github.blog/feed/', 'subscribe', 1)"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn, user, fn)
+    conn.execute("select public.sp_websub_verify('github_blog', 'https://github.blog/feed/', 'unsubscribe', null)")
+    assert conn.execute("select public.sp_websub_secret('github_blog')").fetchone()[0] is None
+
+
+SAMPLE_RSS = """<?xml version="1.0"?><rss version="2.0"><channel><title>GitHub Blog</title>
+<item><title>Sample post pushed by a hub for the test</title><link>https://github.blog/2026-12-23-sample-post/</link>
+<guid>sample-guid-1</guid><pubDate>Wed, 23 Dec 2026 09:00:00 GMT</pubDate><description>Sample body.</description></item>
+</channel></rss>"""
+
+
+def test_pushed_feed_content_goes_through_the_normal_pipeline(db_url, conn):
+    conn.execute("delete from public.sp_inbound")
+    conn.execute("delete from public.sp_websub_subscriptions")
+    conn.execute(
+        "insert into public.sp_websub_subscriptions (source_id, hub_url, topic_url, secret, active) "
+        "values ('github_blog', 'https://hub.example.org/', 'https://github.blog/feed/', %s, true)", ("s" * 40,))
+    conn.execute("select public.sp_inbound_add('github_blog', %s, now())", (SAMPLE_RSS,))
+    conn.execute("insert into public.sp_inbound (source_id, received_at, body) values ('no_such_source', now(), 'x')")
+    env = dict(os.environ, DATABASE_URL=db_url, STUDENTPULSE_COLLECTOR="0")
+    run = subprocess.run(
+        [sys.executable, "-c", "from app.services.inbound import process_inbound; print(process_inbound())"],
+        cwd=BACKEND, env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip().endswith("2")
+    row = conn.execute("select source, verified, category from public.events where title like 'Sample post pushed%%'").fetchone()
+    assert row == ("github_blog", True, "news")
+    states = dict(conn.execute("select source_id, error from public.sp_inbound").fetchall())
+    assert states["github_blog"] is None and "cannot read" in states["no_such_source"]
+    assert conn.execute("select count(*) from public.sp_inbound where processed_at is null").fetchone()[0] == 0

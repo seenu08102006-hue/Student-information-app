@@ -114,3 +114,41 @@ def test_not_modified_is_healthy_and_keeps_items_listed(db):
     import time
     runner._schedule_next(Limited())
     assert runner._next_run["sample_limited"] - time.monotonic() >= 899
+
+
+def test_the_worker_runs_sources_and_stops_cleanly(db, monkeypatch):
+    from app.collectors import REGISTRY
+    from app.services import inbound
+
+    calls = []
+
+    class Sample(base.Collector):
+        name = "sample_worker_source"
+        interval_seconds = 3600
+
+        async def fetch(self, client):
+            calls.append(self.name)
+            return [RawItem(title="Sample worker item", url="https://example.com/w/1", category_hint="news")]
+
+    saved = list(REGISTRY)
+    REGISTRY.clear()
+    REGISTRY.append(Sample())
+    try:
+        async def run():
+            stop = asyncio.Event()
+            task = asyncio.create_task(inbound.run_worker(stop, inbound_every=0.05))
+            for _ in range(100):
+                await asyncio.sleep(0.05)
+                if calls:
+                    break
+            await asyncio.sleep(0.3)
+            stop.set()
+            await asyncio.wait_for(task, timeout=10)
+
+        asyncio.run(run())
+    finally:
+        REGISTRY.clear()
+        REGISTRY.extend(saved)
+    assert calls == ["sample_worker_source"]
+    with session_scope() as s:
+        assert s.scalars(select(Event).where(Event.source == "sample_worker_source")).one()
