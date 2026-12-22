@@ -41,13 +41,16 @@ def report(conn) -> list[str]:
         cur.execute("select to_regclass('public.events') is not null")
         if not cur.fetchone()[0]:
             return ["events table: MISSING (schema never applied here)"]
+        # "Visible" uses the feed's own rule when the database has it.
+        cur.execute("select to_regprocedure('public.sp_recent_events()') is not null")
+        if cur.fetchone()[0]:
+            visible_sql = "count(*) filter (where id in (select id from public.sp_recent_events()))"
+        else:
+            visible_sql = ("count(*) filter (where active and coalesce(published_at, first_seen_at) "
+                           ">= now() - interval '120 days')")
         cur.execute(
-            """
-            select category,
-                   count(*) as total,
-                   count(*) filter (where active and coalesce(published_at, first_seen_at)
-                       >= now() - interval '120 days') as visible,
-                   max(first_seen_at) as newest
+            f"""
+            select category, count(*) as total, {visible_sql} as visible, max(first_seen_at) as newest
             from public.events group by category
             """
         )

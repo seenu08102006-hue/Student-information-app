@@ -1,25 +1,44 @@
 # Realtime performance report
 
-## Measured
+## Measured: organizer publishing on staging (2026-12-22)
 
-Nothing end to end yet. No webhook, WebSub or push path exists, so no
-publication-to-display latency has been measured, and none is claimed.
+Controlled test through the deployed `publisher-webhook` Edge Function
+(GitHub Actions runner to Supabase staging), from server timestamps:
 
-## What the current design guarantees (by construction, not measurement)
-
-| Path | Detection delay | Display delay |
+| Step | Request to answer | Received to committed in the database |
 |---|---|---|
-| Production hourly collection (Supabase pg_cron starts GitHub Actions at :37) | Up to about 60 minutes after the source publishes, plus run time (about 1-2.5 minutes observed) | Next app refresh, or the phone's background check (about every 15 minutes, Android decides) |
-| Staging (`staging-refresh` job) | Only when the branch is pushed with the gate on | Same |
+| Publish a new hackathon | 1,516 ms | 1,154 ms |
+| Extend its deadline | 1,048 ms | 890 ms |
+| Cancel it | 1,054 ms | 868 ms |
 
-The target "under 30 seconds" applies only to sources that push to us
-(webhooks, WebSub) or to verified organizer publishing. None of today's
-sources offers either. Polling sources cannot meet it and are not promised to.
+Checks: the extension updated the same row (no duplicate); the cancel gave
+status `cancelled`; test data was deleted afterwards. "Received to
+committed" includes the secret lookup, signature check, validation, the
+database write, notification planning and the broadcast trigger.
 
-## How latency will be measured when the realtime path exists
+Not measured: broadcast-to-phone delivery and on-screen display. The
+database's Realtime message table was not readable by the test, and a phone
+cannot be timed from CI. The design target is under 30 seconds publication
+to display on a connected phone; the measured server part is under 2
+seconds, but the full path is unverified until timed on a device.
 
-Store per item: publisher timestamp (when given), source availability time
-(webhook receipt or first successful fetch), validation done, database commit,
-broadcast sent, app display (reported by the app), notification sent. Report
-the 95th percentile per source; for sources without a publisher timestamp,
-report detection-to-display only.
+## By construction (not measured)
+
+| Path | Detection delay | Reaches the student |
+|---|---|---|
+| Verified organizer webhook | Immediate | Broadcast at commit; "new" pill on an open app; notification at next background check or push |
+| Always-on worker, news feeds | Up to 30 minutes (feed interval) | Same |
+| Always-on worker, job boards and arXiv | Up to 60 minutes | Same |
+| Hourly GitHub run (current production) | Up to about 60 minutes | Same |
+
+None of today's polled sources pushes to us; none offers WebSub. They cannot
+reach 30 seconds and it is not promised for them.
+
+## How to measure on a phone
+
+1. Install the staging build, sign in with the allowlisted test account,
+   open Explore.
+2. Run the "Realtime engine checks" workflow with `STAGING_ENGINE_READY=true`
+   (or publish one item with a test organization).
+3. Note the time the "1 new opportunity" pill appears and compare it with the
+   committed time shown in the workflow summary.

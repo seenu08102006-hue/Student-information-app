@@ -1,73 +1,154 @@
 # Realtime opportunity engine: setup and status
 
-Branch: `feat/realtime-opportunity-engine` (from `feat/personal-ai-assistant`).
-Nothing here is deployed to production. Production keeps running the released
-app (build 120) and the hourly collector from `main`.
+Branch `feat/realtime-opportunity-engine`. Deployed to **staging only**
+(project `kgnbwbhbzekguccyerdl`). Production keeps running the released app
+(build 120) and the hourly collector from `main`; nothing here has been
+deployed to production or released to students.
 
 ## Status by phase
 
-| Phase | Status |
-|---|---|
-| 1. Empty categories diagnosed and fixed | Done. Causes: (a) the app hard-coded "not connected" for internships, quizzes and scholarships; (b) the staging database never received collected data; (c) five categories have no permitted source. Empty states now come from the backend (`sp_category_status`) |
-| 2. Source registry and health | Done. `public.sp_sources`, health from `collector_runs`, admin on/off respected by the collector |
-| 3. New authorized sources | Partly. Internships (14 employer boards) and 6 official news feeds connected; quizzes, workshops, conferences and scholarships have no source with a documented API or feed (see SOURCE_INTEGRATIONS.md) |
-| 4. Official links and actions | Done. Category buttons, closed registration, copy link, report broken link / incorrect info |
-| 5. Updates, duplicates, lifecycle | Partly. Updates detected and applied to the same row; cross-source duplicates collapse by content hash. Lifecycle statuses (postponed, cancelled...) not built |
-| 6. Realtime app updates | Not built |
-| 7. Webhooks, WebSub, fast workers | Not built |
-| 8. Server push notifications | Not built (the app's 15-minute background check still works) |
-| 9. Admin dashboard, organizer publishing | Not built. The Supabase dashboard (table `sp_sources`, `sp_event_reports`) is the admin view for now |
-| 10. Performance testing | Not possible until 6-8 exist; see REALTIME_PERFORMANCE_REPORT.md |
+| Phase | Status | Evidence |
+|---|---|---|
+| 1. Empty categories | Fixed | Causes: the app hard-coded "not connected"; the staging database had never received collected data (0 in every category, no collector run ever); five categories had no permitted source. Empty states now come from `sp_category_status` |
+| 2. Source registry, health | Done | `sp_sources` (35 coded sources + 16 candidates), health from `collector_runs`, admin on/off honoured, circuit breaker |
+| 3. Authorized sources | Partly | +14 employer internship boards, +6 official news feeds, all live-tested. Quizzes, workshops, conferences, scholarships: no source with a documented API or feed (see SOURCE_INTEGRATIONS.md). Organizer publishing and student suggestions can fill them |
+| 4. Official links, actions | Done | Category buttons, separate verified application link, closed registration, copy/share, report broken link / incorrect info |
+| 5. Updates, lifecycle | Done | Update detection on the same row; lifecycle status for every item; closed postings detected on complete listings; cancellations and postponements via organizers or admins |
+| 6. Realtime app updates | Done, not device-tested | Database broadcasts on a private Realtime topic; app client with reconnect and "N new opportunities" pill |
+| 7. Fast collection | Done | Organizer webhook (measured on staging), WebSub receiver (no connected feed offers a hub), conditional requests, Retry-After, always-on worker (`run-worker`, Docker) |
+| 8. Notifications | Done; push needs Firebase | Server-planned outbox, digests, quiet hours, saved-item change alerts. Delivered by the app's background check today; Firebase push when configured |
+| 9. Admin, organizers | Done | Admin overview, alerts and actions; organizer verification requests; reviewed student suggestions |
+| 10. Testing | Done for server paths | 267 backend (PostgreSQL) + 146 (SQLite), 222 app, 47 Edge tests; staging end-to-end organizer test passes. Phone display latency not measurable from CI |
 
-## What changed in the database (all additive)
+## How the pieces fit
 
-| File | Adds |
-|---|---|
-| `backend/migrations/versions/20261223_b7c8d9e0f1a2_event_updates.py` | `events.version_hash`, `updated_at`, `last_verified_at`, index on (source, external_id) |
-| `supabase/migrations/202612230001_source_registry.sql` | `sp_sources`, `sp_sources_refresh_health()`, `sp_category_status()` (signed-in only) |
-| `supabase/migrations/202612230002_event_reports.sql` | `sp_event_reports`, `sp_report_event()` (signed-in only, 20 a day) |
-| `supabase/schema.sql` | Event JSON gains optional `updated_at`, `last_verified_at` |
+```
+Sources (APIs, feeds)   --polled by-->  collector (hourly GitHub run, or always-on worker)
+WebSub hubs             --push----->    websub Edge Function --> sp_inbound --> worker
+Verified organizers     --signed--->    publisher-webhook Edge Function --> sp_publisher_publish
+Students                --suggest-->    sp_submissions --> admin review
+                                             |
+                        events (+ lifecycle, versions) ---> Realtime broadcast (private topic)
+                                             |                      |
+                        sp_plan_new / saved-item trigger      app: "N new" pill, live detail
+                                             |
+                        sp_notification_outbox --> app background check (pull)
+                                               --> worker push via Firebase (if configured)
+```
 
-Older app builds ignore the new keys and never call the new functions. New
-app builds tolerate a database without them (empty states fall back to neutral
-wording).
+## Database changes (all additive)
 
-## Deploy to staging (owner approval needed for each step)
+Alembic (collector tables): `events.version_hash`, `updated_at`,
+`last_verified_at`, `closed_at`, `lifecycle_override`, `application_url`;
+table `source_cursors`.
 
-1. Push the branch. The "Realtime engine checks" workflow runs the read-only
-   diagnosis of both databases.
-2. Set the repository variable `STAGING_ENGINE_READY` to `true`, then push or
-   re-run. The `staging-refresh` job checks the database is the staging
-   project, applies this branch's schema once (additive, keeps the assistant
-   activation), collects real public data with `collect-once --skip-schema`,
-   and prints the resulting counts.
-3. Delete `STAGING_ENGINE_READY` again afterwards.
+Supabase migrations (`supabase/migrations/2026122300*.sql`): source registry
+and coverage; link reports; Realtime broadcast triggers; organizer
+publishing, requests and submissions; WebSub subscriptions and inbound queue;
+devices, notification settings and outbox; admin functions. `schema.sql`:
+lifecycle status, application link and timestamps in the event JSON;
+discovery hides closed and cancelled items and keeps still-listed postings.
 
-Staging is refreshed only when the job runs; there is no hourly staging
-collection yet (GitHub only schedules workflows on `main`).
+Older app builds ignore the new keys. New builds tolerate a database without
+the new functions.
 
-## Production rollout (later, with explicit approval)
+## Organizer publishing API
 
-Merge into `main` only after a staging walkthrough. The hourly production
-collector applies `schema.sql` and the Alembic migrations on its next run; the
-new Supabase migrations need `supabase/migrations` on `main`. A push of
-`mobile_app/**` to `main` publishes an APK, so ship schema first, app second.
+```
+POST https://<project>.supabase.co/functions/v1/publisher-webhook
+X-StudentSphere-Publisher: <publisher id>
+X-StudentSphere-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>" with the signing secret>
+Content-Type: application/json
+
+{"delivery_id": "unique-per-delivery", "action": "publish",
+ "external_id": "your-stable-id", "title": "...", "category": "hackathon",
+ "url": "https://your-domain/...", "application_url": "https://your-domain/apply",
+ "deadline": "2027-01-10T18:00:00+05:30", "starts_at": null, "summary": "...",
+ "domains": ["ai", "medical"], "mode": "online|offline|hybrid", "location": "...",
+ "prize": "...", "eligibility": "..."}
+```
+
+Actions: `publish`, `update`, `close`, `reopen`, `cancel`, `postpone`,
+`resume` (the last five need only `delivery_id`, `action`, `external_id`).
+Rules: signature within 5 minutes; body at most 64 KB; links HTTPS on the
+organization's verified domains; replaying a `delivery_id` changes nothing.
+Verified organizations are created by an admin in the app (Admin, Review
+queue) or with `sp_admin_publisher_create`; the signing secret is shown once.
+
+## Making someone an administrator
+
+Only with SQL in the Supabase dashboard (never through the app):
+
+```sql
+update public.sp_profiles set role = 'owner' where user_id = '<their user id>';
+```
+
+The Admin entry then appears in their Profile tab.
+
+## Running collection continuously (optional)
+
+```
+docker compose -f docker-compose.worker.yml up -d --build   # needs SUPABASE_DB_URL
+```
+
+or `python -m app.cli run-worker` on any always-on machine. Each source runs
+on its own allowed interval (news feeds every 30 minutes, job boards and
+arXiv hourly, Devpost every 10 minutes), pushed content is processed every
+5 seconds, and Firebase pushes go out as they fall due. The hourly GitHub
+run stays as the backup. Nothing is paid for or started automatically.
+
+## Push notifications (needs Firebase)
+
+1. Create a Firebase project, add the Android app (package
+   `com.studentpulse.studentpulse`, and `...staging` for staging).
+2. Set the four `FIREBASE_*` repository variables (public identifiers) so the
+   APK registers for push.
+3. Give the worker a service-account key file via
+   `STUDENTPULSE_FCM_CREDENTIALS` (never in git, never in the app).
+
+Without it, notifications still arrive through the app's background check
+(Android runs it roughly every 15 minutes).
+
+## Staging deployment
+
+Gate: repository variable `STAGING_ENGINE_READY=true`. On a push the
+"Realtime engine checks" workflow then applies this branch's schema, deploys
+`publisher-webhook` and `websub` (no JWT: signatures authenticate), runs the
+controlled organizer test (test data removed), and collects real public data
+into staging. Delete the variable afterwards. Last run: 2026-12-22, all green.
+
+## Production rollout (needs your explicit approval; not done)
+
+1. Merge into `main`. The hourly production run applies the Alembic and
+   Supabase migrations on its next run (schema first).
+2. Deploy the two Edge Functions to production.
+3. Release the app (a push of `mobile_app/**` to `main` publishes an APK).
+4. Optionally start the worker and configure Firebase.
 
 ## Rollback
 
-- Turn a source off: set `enabled = false` in `sp_sources` (the collector
-  skips it on the next run).
-- App: the previous release stays installable; no data is removed.
-- Database: every change is additive; nothing needs dropping to roll back.
-  The Alembic migration has a tested downgrade.
+Turn off a source in Admin or `sp_sources`. Suspend an organization
+(`sp_publishers.status = 'suspended'`). Hide an item (Admin, Reports). Every
+database change is additive and nothing needs dropping; the Alembic
+migrations have tested downgrades. The previous app release stays installable.
 
-## Cost
+## Usage estimates (assumptions, not measurements)
 
-Collection is shared: each source is fetched once per run for all students,
-never per student. Today's load is about 35 sources once an hour (roughly
-35 requests per hour plus one GitHub Actions run of 1-3 minutes). That does
-not grow with the number of students. Per-student cost is database reads
-(Supabase) and, later, push messages. Current provider free-tier limits were
-not re-checked for this document (the documentation lookup tool was out of
-credits); check Supabase, GitHub Actions and Firebase pricing pages before
-estimating costs for 1,000+ active students.
+Collection is shared and does not grow with students: about 1,500 source
+fetches a day in worker mode (hourly GitHub mode: 35 an hour). Assumed per
+active student: 30 app requests a day, the background check every 15 minutes
+(2 requests each, about 190 a day), about 50 broadcast items a day while the
+app is open, at most a few notifications a day.
+
+| Active students | API requests / month | Realtime messages / month (10% online) | Push / month (3 a day) |
+|---|---|---|---|
+| 100 | about 0.7 million | about 15 thousand | about 9 thousand |
+| 1,000 | about 6.7 million | about 150 thousand | about 90 thousand |
+| 10,000 | about 67 million | about 1.5 million | about 0.9 million |
+| 100,000 | about 670 million | about 15 million | about 9 million |
+
+Opportunity data grows by roughly 20 MB a month regardless of students. The
+background check dominates requests; moving those students to Firebase push
+removes most of it. Compare these figures with the current Supabase, GitHub
+and Firebase pricing pages before choosing plans: provider limits were not
+re-checked for this document.

@@ -2,36 +2,43 @@
 
 ## How to produce a current report
 
-Health is computed in the database from the collector's own run log
-(`collector_runs`) by `public.sp_sources_refresh_health()`, which every
-collection run calls. Healthy = last run succeeded; degraded = 1-2 failures
-since the last success; failing = 3 or more; unknown = never ran.
+- In the app: Profile, Admin, Overview (alerts, coverage, availability) and
+  Sources (health, 7-day availability, last success, permission notes).
+- From CI: every push to `feat/realtime-opportunity-engine` runs
+  `backend/deploy/diagnose_feed.py` read-only against production and staging
+  (per-category totals and visible items, 24-hour health per source, feed
+  function grants). It never prints addresses or row contents.
 
-A read-only report for both databases runs on every push to
-`feat/realtime-opportunity-engine` (job "feed-diagnosis" in
-`.github/workflows/realtime-engine.yml`, script `backend/deploy/diagnose_feed.py`).
-It prints per-category totals and visible counts, collector health per source
-for the last 24 hours, and whether each feed RPC is callable by signed-in
-students and blocked for anonymous callers. It never prints addresses or row
-contents.
+Health comes from the collector's own run log: healthy (last run ok),
+degraded (1-2 failures since the last success), failing (3+), unknown.
 
-## Last observed state (2026-12-22)
+## Observed 2026-12-22
 
-Production (hourly `collect.yml`, run log of the latest run):
+Production (before this branch; 15 sources, hourly):
 
-```
-15 sources: 330 found, 0 new, 0 returned nothing
-devpost 18, hackerearth 4, codeforces 8, arxiv x8 25 each,
-mit_news_tech 40, sciencedaily_computers 40, nasa_breaking 10, github_blog 10
-```
+| Category | Items | Visible |
+|---|---|---|
+| Hackathon | 31 | 31 |
+| Contest | 28 | 28 |
+| Research | 3,106 | 3,106 |
+| News | 232 | 232 |
+| Quiz, internship, workshop, conference, scholarship | 0 | 0 |
 
-"0 new" on every run was a symptom: ingestion skipped any item it had seen,
-so changed deadlines and prizes were never stored. Fixed on this branch
-(update detection).
+All feed functions: callable by signed-in students, refused to anonymous
+callers. Every run reported "0 new" because updates were discarded (fixed on
+this branch).
 
-Staging: no workflow had ever collected into the staging database, so the
-staging app showed every category empty. The gated `staging-refresh` job fixes
-this once enabled (see REALTIME_ENGINE_SETUP.md).
+Staging before this branch: 0 items in every category, no collector run ever
+recorded. That is why the staging app was empty.
 
-New sources, dry run only (no database writes): see SOURCE_INTEGRATIONS.md.
-A database health report for them exists only after the staging refresh runs.
+Staging after the first refresh with this branch (35 sources, all ok,
+664 found, 633 new, 0 failures):
+
+| Category | Items |
+|---|---|
+| Internship | 164 (14 employer boards) |
+| News | 270 |
+| Research | 169 |
+| Hackathon | 18 |
+| Contest | 12 |
+| Quiz, workshop, conference, scholarship | 0 (no permitted source; awaiting permission or organizers) |

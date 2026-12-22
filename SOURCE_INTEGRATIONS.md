@@ -60,6 +60,25 @@ their own portals, which have no public posting API), Crossref and OpenAlex
 university event calendars, IEEE/ACM student chapters, state scholarship
 portals. Add each only after confirming an official API or feed.
 
+## Direct publishing (fastest path)
+
+Verified organizations publish, update, close, cancel or postpone their own
+opportunities through the signed `publisher-webhook` (see
+REALTIME_ENGINE_SETUP.md for the API). Tested end to end on staging. No real
+organization is connected yet: they request verification from the app
+(Profile, Publish as an organization) and an admin approves.
+
+Students can suggest opportunities (Profile, Suggest an opportunity, or the
+empty-category screen); they are published only after admin review, marked
+as community suggestions.
+
+## WebSub
+
+A WebSub receiver is deployed on staging. None of the 10 connected feeds
+advertises a hub (checked 2026-12-22), so no source uses it yet. A publisher
+that adds a hub can be subscribed with
+`python -m app.cli websub-subscribe <source> <hub> https://<project>.supabase.co`.
+
 ## Categories today
 
 | Category | Live sources | Status in the app |
