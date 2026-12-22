@@ -33,3 +33,15 @@ def test_sender_recipient_network_and_account_problems():
 def test_unknown_errors_name_only_the_type():
     text = check_smtp.explain(ValueError("secret-value"))
     assert "ValueError" in text and "secret-value" not in text
+
+
+def test_server_reply_is_shown_but_never_the_password():
+    secret = "s3cret-key-value"
+    error = smtplib.SMTPSenderRefused(
+        550, f"5.7.1 sender not allowed {secret}".encode(), "a@b.c"
+    )
+    text = check_smtp.detail(error, secret)
+    assert text.startswith("Server said: 550")
+    assert "sender not allowed" in text
+    assert secret not in text and "***" in text
+    assert check_smtp.detail(ValueError("x")) == ""

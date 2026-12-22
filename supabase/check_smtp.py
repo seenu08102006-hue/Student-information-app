@@ -62,6 +62,19 @@ def explain(error: BaseException, password: str = "") -> str:
     return f"Unexpected problem: {type(error).__name__}."
 
 
+def detail(error: BaseException, password: str = "") -> str:
+    """The mail server's own reply (code and text), with the key blanked out."""
+    code = getattr(error, "smtp_code", None)
+    raw = getattr(error, "smtp_error", b"")
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    if password:
+        text = text.replace(password, "***")
+    text = " ".join(text.split())[:300]
+    if code is None and not text:
+        return ""
+    return f"Server said: {code} {text}".strip()
+
+
 def check_login(host: str, port: int, user: str, password: str) -> smtplib.SMTP:
     server = smtplib.SMTP(host, port, timeout=20)
     server.ehlo()
@@ -93,6 +106,8 @@ def main() -> int:
         server = check_login(host, port, user, password)
     except Exception as error:  # noqa: BLE001 - every failure gets an explanation
         print(f"FAILED: {explain(error, password)}")
+        if detail(error, password):
+            print(detail(error, password))
         return 1
     print("OK: the mail server accepted the login. Use exactly these in Supabase.")
     sender = input("Send a test email? Sender address (blank to skip): ").strip()
@@ -103,6 +118,8 @@ def main() -> int:
             print(f"Sent. Look in {recipient}'s inbox and spam folder.")
         except Exception as error:  # noqa: BLE001
             print(f"FAILED to send: {explain(error, password)}")
+            if detail(error, password):
+                print(detail(error, password))
             return 1
         finally:
             server.quit()
