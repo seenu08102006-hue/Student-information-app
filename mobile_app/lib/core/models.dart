@@ -41,6 +41,8 @@ class Event {
     this.publishedAt,
     this.bookmarked = false,
     this.score,
+    this.updatedAt,
+    this.lastVerifiedAt,
   });
 
   final int id;
@@ -73,6 +75,12 @@ class Event {
   final bool bookmarked;
   final double? score;
 
+  /// When the source last changed this item's facts (deadline, prize...).
+  final String? updatedAt;
+
+  /// When a collection last confirmed the item still exists at its source.
+  final String? lastVerifiedAt;
+
   factory Event.fromJson(Map<String, dynamic> json) => Event(
         id: json['id'] as int,
         title: (json['title'] ?? '') as String,
@@ -99,6 +107,8 @@ class Event {
         publishedAt: json['published_at'] as String?,
         bookmarked: (json['bookmarked'] ?? false) as bool,
         score: (json['score'] as num?)?.toDouble(),
+        updatedAt: json['updated_at'] as String?,
+        lastVerifiedAt: json['last_verified_at'] as String?,
       );
 
   Event copyWith({bool? bookmarked}) => Event(
@@ -126,6 +136,8 @@ class Event {
         publishedAt: publishedAt,
         bookmarked: bookmarked ?? this.bookmarked,
         score: score,
+        updatedAt: updatedAt,
+        lastVerifiedAt: lastVerifiedAt,
       );
 
   DateTime? get deadlineTime =>

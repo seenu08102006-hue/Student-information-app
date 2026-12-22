@@ -382,6 +382,12 @@ class ApiClient {
     ];
   }
 
+  /// A student reports a broken official link ('broken_link') or wrong
+  /// details ('incorrect_info') for one item.
+  Future<void> reportEvent(int id, String kind, {String note = ''}) async {
+    await _rpc('sp_report_event', {'p_id': id, 'p_kind': kind, 'p_note': note});
+  }
+
   // My Goals uses the existing authenticated request/refresh path.
   Future<Map<String, dynamic>> goals() => _rpc('sp_goals_list');
   Future<Map<String, dynamic>> generateGoal(Map<String, dynamic> goal, String key) async =>

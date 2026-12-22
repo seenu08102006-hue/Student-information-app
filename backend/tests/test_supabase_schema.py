@@ -143,7 +143,7 @@ def test_setup_is_repeatable(db_url):
     assert again.returncode == 0, again.stdout + again.stderr
 
 
-@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs"])
+@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs", "sp_event_reports"])
 @pytest.mark.parametrize("role_is_user", [False, True])
 def test_no_table_is_reachable_through_the_api(conn, table, role_is_user):
     user = _signup(conn, "a@example.com") if role_is_user else None
@@ -1013,3 +1013,25 @@ def test_category_status_is_backend_truth_and_signed_in_only(conn):
     with pytest.raises(errors.InsufficientPrivilege):
         _as(conn, user, "select public.sp_sources_refresh_health()")
     conn.execute("delete from public.collector_runs")
+
+
+def test_students_can_report_a_link_privately_and_within_limits(conn):
+    event_id = _event(conn, "Sample event for reports", "hackathon", ["ai"])
+    a = _signup(conn, "reporter@example.com")
+    b = _signup(conn, "other@example.com")
+    assert _as(conn, a, "select public.sp_report_event(%s, 'broken_link', 'Page says 404')", (event_id,))["ok"]
+    # Reporting again updates the same report instead of piling up.
+    _as(conn, a, "select public.sp_report_event(%s, 'broken_link', 'Still 404')", (event_id,))
+    _as(conn, b, "select public.sp_report_event(%s, 'incorrect_info')", (event_id,))
+    rows = conn.execute("select user_id::text, kind, note from public.sp_event_reports order by id").fetchall()
+    assert rows == [(a, "broken_link", "Still 404"), (b, "incorrect_info", "")]
+    with pytest.raises(errors.InvalidParameterValue):
+        _as(conn, a, "select public.sp_report_event(%s, 'spam')", (event_id,))
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, None, "select public.sp_report_event(%s, 'broken_link')", (event_id,))
+    # The student has 1 report; 19 more reach the daily limit of 20.
+    many = [_event(conn, f"Sample {i}", "news", ["ai"]) for i in range(20)]
+    for event in many[:19]:
+        _as(conn, a, "select public.sp_report_event(%s, 'incorrect_info')", (event,))
+    with pytest.raises(errors.ProgramLimitExceeded):
+        _as(conn, a, "select public.sp_report_event(%s, 'incorrect_info')", (many[19],))

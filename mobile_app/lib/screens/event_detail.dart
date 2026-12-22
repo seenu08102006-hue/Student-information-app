@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/actions.dart';
 import '../core/brand.dart';
 import '../core/models.dart';
 import '../core/providers.dart';
@@ -104,6 +105,25 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     }
   }
 
+  Future<void> _more(Event event, String choice) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (choice == 'copy') {
+      final uri = _sourceUri(event);
+      if (uri == null) return;
+      await Clipboard.setData(ClipboardData(text: uri.toString()));
+      messenger.showSnackBar(const SnackBar(content: Text('Official link copied')));
+      return;
+    }
+    try {
+      await ref.read(apiProvider).reportEvent(event.id, choice);
+      messenger.showSnackBar(const SnackBar(
+        content: Text('Thanks. The report was sent for review.'),
+      ));
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<void> _open(Event event) async {
     final uri = _sourceUri(event);
     if (uri == null) return;
@@ -176,8 +196,19 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                 onPressed: _sourceUri(event) == null
                     ? null
                     : () => _share(event),
-                tooltip: 'Share original link',
+                tooltip: 'Share official link',
                 icon: const Icon(Icons.share_outlined),
+              ),
+            if (event != null)
+              PopupMenuButton<String>(
+                tooltip: 'More',
+                onSelected: (choice) => _more(event, choice),
+                itemBuilder: (_) => [
+                  if (_sourceUri(event) != null)
+                    const PopupMenuItem(value: 'copy', child: Text('Copy official link')),
+                  const PopupMenuItem(value: 'broken_link', child: Text('Report broken link')),
+                  const PopupMenuItem(value: 'incorrect_info', child: Text('Report incorrect information')),
+                ],
               ),
             const SizedBox(width: 4),
           ],
@@ -209,17 +240,37 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                   color: AppColors.surface,
                   border: Border(top: BorderSide(color: AppColors.border)),
                 ),
-                child: FilledButton.icon(
-                  onPressed: _sourceUri(event) == null
-                      ? null
-                      : () => _open(event),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                  label: Text(
-                    _sourceUri(event) == null
-                        ? 'Secure link unavailable'
-                        : 'Open original page',
-                  ),
-                ),
+                child: Builder(builder: (context) {
+                  final action = officialAction(event);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (action.closed)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'Registration closed. The official page may still have details.',
+                            style: AppText.caption.copyWith(color: AppColors.textSecondary),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      action.closed
+                          ? OutlinedButton.icon(
+                              onPressed: _sourceUri(event) == null ? null : () => _open(event),
+                              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                              label: Text(action.label),
+                            )
+                          : FilledButton.icon(
+                              onPressed: _sourceUri(event) == null ? null : () => _open(event),
+                              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                              label: Text(
+                                _sourceUri(event) == null ? 'Secure link unavailable' : action.label,
+                              ),
+                            ),
+                    ],
+                  );
+                }),
               ),
       ),
     );
@@ -227,7 +278,15 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
 
   Widget _body(Event event) {
     final accent = AppColors.forCategory(event.category);
+    final freshness = freshnessLine(event);
     final facts = <({IconData icon, String label, String value, Color? color})>[
+      if (freshness.isNotEmpty)
+        (
+          icon: Icons.update_rounded,
+          label: 'Freshness',
+          value: freshness,
+          color: null,
+        ),
       if (event.organizer.isNotEmpty)
         (
           icon: Icons.apartment_rounded,

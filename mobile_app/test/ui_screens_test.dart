@@ -567,7 +567,7 @@ void main() {
           apiProvider.overrideWithValue(_DiscoveryApi()),
         ],
       );
-      expect(find.byTooltip('Share original link'), findsOneWidget);
+      expect(find.byTooltip('Share official link'), findsOneWidget);
       await _capture(tester, 'detail_$name');
     });
 
