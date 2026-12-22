@@ -229,7 +229,10 @@ class PasswordChecklist extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final longEnough = password.length >= 8;
-    final mixed = RegExp(r'[A-Za-z]').hasMatch(password) && RegExp(r'\d').hasMatch(password);
+    final mixed = RegExp(r'[a-z]').hasMatch(password) &&
+        RegExp(r'[A-Z]').hasMatch(password) &&
+        RegExp(r'\d').hasMatch(password) &&
+        RegExp(r'[^A-Za-z0-9]').hasMatch(password);
     Widget row(bool ok, String text) => Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Row(
@@ -255,7 +258,7 @@ class PasswordChecklist extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         row(longEnough, 'At least 8 characters'),
-        row(mixed, 'Letters and numbers (recommended)'),
+        row(mixed, 'Upper and lower case letters, a number and a symbol'),
       ],
     );
   }

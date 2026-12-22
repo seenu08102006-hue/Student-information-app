@@ -482,6 +482,32 @@ void main() {
       }
     });
 
+    test('a weak password says what the server requires', () async {
+      final (api, fake, _) = _client();
+      fake.on('/auth/v1/signup', 422, {
+        'code': 422,
+        'error_code': 'weak_password',
+        'msg': 'Password should contain at least one character of each',
+      });
+      await expectLater(
+        api.register(
+          email: 'a@example.com',
+          password: 'mypassword1',
+          name: 'Asha',
+          institution: '',
+          domains: const [],
+          categories: const [],
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.message,
+            'msg',
+            allOf(contains('upper and lower case'), contains('symbol')),
+          ),
+        ),
+      );
+    });
+
     test('other server faults keep their own message', () async {
       final (api, fake, _) = _client();
       fake.on('/auth/v1/recover', 500, {'msg': 'database is down'});
