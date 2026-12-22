@@ -113,3 +113,35 @@ Emergency fixture stop: in staging SQL Editor set `assistant_v2_enabled`
 to JSON false; in staging Edge secrets set `AI_ENABLED=false`; in GitHub
 set `STAGING_AI_READY=false`. No goal data or existing payment history
 should be deleted. SQL permission checks are not physical device tests.
+
+## Self-updating staging app
+
+The staging app (**StudentSphere Staging**, package `...studentpulse.staging`)
+can update itself, separately from the public app:
+
+- Each push to `feat/personal-ai-assistant` builds a **signed universal APK**
+  and publishes it as the rolling GitHub **pre-release** `staging-latest`
+  (job `publish-staging` in `.github/workflows/personal-ai.yml`). A
+  pre-release is never "latest", so the public update channel is untouched.
+- The staging app follows only that release (`UPDATE_CHANNEL=staging`).
+  **Profile → Check for updates** offers the newest staging build; "Update now"
+  downloads it and Android installs it over the old one. The public app
+  rejects staging downloads and the staging app rejects public ones.
+- The build number is `10000 + run number`, always above earlier staging builds.
+
+One-time setup (on your PC; secrets never pass through chat):
+
+1. `powershell -ExecutionPolicy Bypass -File mobile_app\staging_key_setup.ps1`
+   creates a staging signing key (not the production key), saves it with a
+   recovery file in `%USERPROFILE%\StudentSphereStagingKey`, and with your
+   signed-in `gh` sets the repository secrets `STAGING_ANDROID_*` and the
+   variable `STAGING_CERT_SHA256`. It refuses to replace an existing key.
+   **Back up that folder.** Without the key no later staging update installs.
+2. Push. Until the secrets exist, `publish-staging` skips itself with a notice.
+3. Install the first `staging-latest` APK once. A staging app installed earlier
+   from a CI artifact is signed with a different key: uninstall it first (only
+   test data on that phone is lost; accounts live in Supabase). After this,
+   updates install over it.
+
+The job refuses to publish if the APK has the wrong package id or is signed
+with a key other than `STAGING_CERT_SHA256`.

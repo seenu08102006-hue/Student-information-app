@@ -22,6 +22,25 @@ const updateManifestUrl = String.fromEnvironment(
       '/releases/latest/download/version.json',
 );
 
+/// Which release channel this build follows. Production builds follow the
+/// public releases; the separate staging test app follows only the rolling
+/// `staging-latest` pre-release (see .github/workflows/personal-ai.yml).
+const updateChannel = String.fromEnvironment(
+  'UPDATE_CHANNEL',
+  defaultValue: 'production',
+);
+
+const _releaseBase =
+    '/seenu08102006-hue/Student-information-app/releases/download';
+
+/// The only download paths a manifest may point to for [build].
+List<String> allowedApkPaths(String channel, int build) => channel == 'staging'
+    ? ['$_releaseBase/staging-latest/StudentSphere-staging-$build.apk']
+    : [
+        '$_releaseBase/app-build-$build/StudentSphere.apk',
+        '$_releaseBase/app-build-$build/StudentPulse.apk',
+      ];
+
 /// A newer build than the one installed.
 class AppUpdate {
   const AppUpdate({
@@ -67,7 +86,11 @@ class UpdateCheck {
 /// Reads a manifest and says what it means for [installedBuild]. The offered
 /// download must be an APK from this project's GitHub release, matching the
 /// advertised build.
-UpdateCheck evaluateManifest(Object? data, int installedBuild) {
+UpdateCheck evaluateManifest(
+  Object? data,
+  int installedBuild, {
+  String channel = updateChannel,
+}) {
   if (installedBuild <= 0) return const UpdateCheck(UpdateStatus.disabled);
   UpdateCheck bad() =>
       UpdateCheck(UpdateStatus.invalid, installedBuild: installedBuild);
@@ -95,12 +118,7 @@ UpdateCheck evaluateManifest(Object? data, int installedBuild) {
       apk.hasFragment) {
     return bad();
   }
-  final expected =
-      '/seenu08102006-hue/Student-information-app/releases/download/app-build-$build/';
-  if (apk.path != '${expected}StudentSphere.apk' &&
-      apk.path != '${expected}StudentPulse.apk') {
-    return bad();
-  }
+  if (!allowedApkPaths(channel, build).contains(apk.path)) return bad();
   final notes = data['notes'];
   return UpdateCheck(
     UpdateStatus.available,
@@ -116,8 +134,11 @@ UpdateCheck evaluateManifest(Object? data, int installedBuild) {
 
 /// The update a manifest offers, or null when it is not newer than
 /// [installedBuild] or does not make sense.
-AppUpdate? parseUpdateManifest(Object? data, int installedBuild) =>
-    evaluateManifest(data, installedBuild).update;
+AppUpdate? parseUpdateManifest(
+  Object? data,
+  int installedBuild, {
+  String channel = updateChannel,
+}) => evaluateManifest(data, installedBuild, channel: channel).update;
 
 /// Asks the release manifest whether a newer build exists. Never throws:
 /// being offline or GitHub being slow is reported as [UpdateStatus.unavailable].
@@ -125,6 +146,7 @@ Future<UpdateCheck> checkUpdateStatus({
   required int installedBuild,
   Dio? dio,
   String url = updateManifestUrl,
+  String channel = updateChannel,
 }) async {
   if (url.isEmpty || installedBuild <= 0) {
     return const UpdateCheck(UpdateStatus.disabled);
@@ -143,7 +165,7 @@ Future<UpdateCheck> checkUpdateStatus({
       url,
       options: Options(headers: {'Cache-Control': 'no-cache'}),
     );
-    return evaluateManifest(response.data, installedBuild);
+    return evaluateManifest(response.data, installedBuild, channel: channel);
   } catch (_) {
     return UpdateCheck(UpdateStatus.unavailable, installedBuild: installedBuild);
   } finally {

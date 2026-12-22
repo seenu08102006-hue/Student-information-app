@@ -97,3 +97,127 @@ jobs:
         with:
           name: StudentSphere-AI-staging-x86-64
           path: mobile_app/build/app/outputs/flutter-apk/app-x86_64-release.apk
+  # Staging self-update: a signed universal staging APK, published as the
+  # rolling pre-release `staging-latest`. The staging app (package id
+  # ...studentpulse.staging) checks only that release, so "Check for updates"
+  # in the staging app installs the newest staging build. Pre-releases are
+  # never "latest", so the production update channel is untouched.
+  # Needs the STAGING_ANDROID_* secrets (mobile_app/staging_key_setup.ps1 sets
+  # them); until they exist this job does nothing.
+  publish-staging:
+    needs: android
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: staging-release
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: mobile_app
+    env:
+      STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+      STAGING_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+      PRODUCTION_URL: ${{ vars.SUPABASE_URL }}
+      EXPECTED_CERT: ${{ vars.STAGING_CERT_SHA256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check staging inputs
+        id: gate
+        env:
+          KEYSTORE_B64: ${{ secrets.STAGING_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.STAGING_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.STAGING_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.STAGING_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$STAGING_URL" ] || [ -z "$STAGING_KEY" ] || [ -z "$KEYSTORE_B64" ] \
+             || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::notice::Staging updates are off: the staging Supabase variables or the STAGING_ANDROID_* signing secrets are missing (see STAGING_COMPLETION.md)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test "$STAGING_URL" != "$PRODUCTION_URL"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          channel: stable
+          flutter-version: "3.47.9"
+          cache: true
+      - uses: actions/setup-java@v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up the staging signing key
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.STAGING_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.STAGING_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.STAGING_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.STAGING_ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > android/app/staging-keystore.jks
+          {
+            echo "storeFile=staging-keystore.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/key.properties
+      - name: Build the signed staging APK
+        id: build
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          STUDENTSPHERE_STAGING: "true"
+        run: |
+          flutter pub get
+          # Always above any earlier staging build, and above the split-ABI
+          # test builds (version codes in the thousands).
+          BUILD=$((10000 + GITHUB_RUN_NUMBER))
+          VERSION=$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)
+          MANIFEST="https://github.com/$GITHUB_REPOSITORY/releases/download/staging-latest/staging-version.json"
+          flutter build apk --release --build-number="$BUILD" \
+            "--dart-define=SUPABASE_URL=$STAGING_URL" "--dart-define=SUPABASE_ANON_KEY=$STAGING_KEY" \
+            --dart-define=PLAY_BILLING_ENABLED=false \
+            --dart-define=UPDATE_CHANNEL=staging "--dart-define=UPDATE_MANIFEST_URL=$MANIFEST"
+          cp build/app/outputs/flutter-apk/app-release.apk "StudentSphere-staging-$BUILD.apk"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Verify package and signer
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK="StudentSphere-staging-${{ steps.build.outputs.build }}.apk"
+          "$BT/aapt" dump badging "$APK" | grep -q "package: name='com.studentpulse.studentpulse.staging'" \
+            || { echo "::error::The staging APK has the wrong package id."; exit 1; }
+          "$BT/apksigner" verify --print-certs "$APK" > certs.txt
+          FP=$(grep -m1 'certificate SHA-256 digest' certs.txt | awk '{print $NF}' | tr 'A-F' 'a-f')
+          echo "Staging signer SHA-256: $FP"
+          if [ -n "$EXPECTED_CERT" ] && [ "$FP" != "$(echo "$EXPECTED_CERT" | tr 'A-F' 'a-f')" ]; then
+            echo "::error::The staging APK is signed with a different key than STAGING_CERT_SHA256. Android would refuse the update."
+            exit 1
+          fi
+      - name: Publish the staging pre-release
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ steps.build.outputs.build }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          build = int(os.environ["BUILD"])
+          json.dump({
+              "version": os.environ["VERSION"],
+              "build": build,
+              "apk": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/staging-latest/StudentSphere-staging-{build}.apk",
+              "notes": subprocess.check_output(["git", "log", "-1", "--format=%s"], text=True).strip()[:300],
+          }, open("staging-version.json", "w"))
+          PY
+          cat staging-version.json
+          gh release delete staging-latest --cleanup-tag --yes || true
+          gh release create staging-latest "StudentSphere-staging-$BUILD.apk" staging-version.json \
+            --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "StudentSphere STAGING $VERSION (build $BUILD): test build, not for students" \
+            --notes "Rolling staging build for testers. Installs as a separate app (StudentSphere Staging) and updates itself from here. Not the public release."

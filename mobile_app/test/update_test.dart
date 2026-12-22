@@ -106,6 +106,64 @@ void main() {
     expect(update, isNull);
   });
 
+  group('staging channel', () {
+    const stagingApk =
+        'https://github.com/seenu08102006-hue/Student-information-app/releases/download/staging-latest/StudentSphere-staging-10042.apk';
+    final manifest = {'version': '1.3.0', 'build': 10042, 'apk': stagingApk};
+
+    test('a staging build accepts only its own pre-release download', () {
+      expect(
+        evaluateManifest(manifest, 10041, channel: 'staging').status,
+        UpdateStatus.available,
+      );
+      expect(
+        evaluateManifest(manifest, 10042, channel: 'staging').status,
+        UpdateStatus.upToDate,
+      );
+      for (final link in [
+        stagingApk.replaceFirst('10042', '10043'),
+        stagingApk.replaceFirst('staging-latest', 'app-build-10042'),
+        stagingApk.replaceFirst('StudentSphere-staging', 'StudentSphere'),
+        stagingApk.replaceFirst('Student-information-app', 'other-project'),
+        '$stagingApk?x=1',
+      ]) {
+        expect(
+          evaluateManifest({...manifest, 'apk': link}, 10041, channel: 'staging')
+              .status,
+          UpdateStatus.invalid,
+          reason: link,
+        );
+      }
+    });
+
+    test('the production app never follows a staging download', () {
+      expect(
+        evaluateManifest(manifest, 100, channel: 'production').status,
+        UpdateStatus.invalid,
+      );
+    });
+
+    test('the staging app never follows a production release', () {
+      final production = {
+        'version': '1.3.0',
+        'build': 121,
+        'apk': apk.replaceFirst('app-build-107', 'app-build-121'),
+      };
+      expect(
+        evaluateManifest(production, 100, channel: 'staging').status,
+        UpdateStatus.invalid,
+      );
+      expect(
+        evaluateManifest(production, 100, channel: 'production').status,
+        UpdateStatus.available,
+      );
+    });
+
+    test('the default channel is production', () {
+      expect(updateChannel, 'production');
+    });
+  });
+
   group('update status tells students what happened', () {
     Dio fakeDio(int status, String body) => Dio(
       BaseOptions(responseType: ResponseType.plain),
