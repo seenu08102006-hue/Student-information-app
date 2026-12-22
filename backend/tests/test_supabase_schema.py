@@ -852,3 +852,31 @@ def test_personal_ai_concurrent_reservation(conn,db_url,ai_students):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results=list(pool.map(reserve,[str(uuid.uuid4()),str(uuid.uuid4())]))
     assert sorted(results)==["busy","reserved"]
+
+def test_personal_ai_extract_summary_and_binary_grade(conn,ai_students):
+    a,_,manage,_=ai_students
+    thread=manage(a,"create")["id"]
+    for i in range(5):
+        key=str(uuid.uuid4())
+        assert _ai_reserve(conn,a,thread,key)["status"]=="reserved"
+        assert _ai_finish(conn,a,key,question=f"Question {i}")["status"]=="success"
+        conn.execute("update sp_assistant_requests set created_at=now()-interval '2 minutes' where user_id=%s and request_key=%s",(a,key))
+    summary=conn.execute("select summary from sp_assistant_summaries where thread_id=%s",(thread,)).fetchone()[0]
+    assert "Question 0" in summary
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn,a,"select summary from sp_assistant_summaries")
+    key=str(uuid.uuid4())
+    assert _ai_reserve(conn,a,thread,key,"ai_quiz_generation")["status"]=="reserved"
+    c=conn.execute("select sp_assistant_context(%s,%s,'quiz','English','beginner')",(a,key)).fetchone()[0]
+    assert c["summary"]==summary and len(c["history"])==8
+    binary=[{"question":"True?","choices":["True","False"],"correct":0,"explanation":"Yes"},
+            {"question":"False?","choices":["True","False"],"correct":1,"explanation":"No"}]
+    answer=_ai_finish(conn,a,key,response={"text":"The correct key is 0","correct":0},quiz=binary)["response"]
+    assert "correct" not in json.dumps(answer) and "explanation" not in json.dumps(answer)
+    with pytest.raises(errors.RaiseException):
+        manage(a,"grade",{"thread_id":thread,"quiz_id":key,"answers":[2,1]})
+    result=manage(a,"grade",{"thread_id":thread,"quiz_id":key,"answers":[0,1]})
+    assert result["score"]==2
+    assert manage(a,"quiz_result",{"thread_id":thread,"quiz_id":key})["result"]==result
+    manage(a,"delete",{"thread_id":thread})
+    assert conn.execute("select count(*) from sp_assistant_summaries where thread_id=%s",(thread,)).fetchone()[0]==0

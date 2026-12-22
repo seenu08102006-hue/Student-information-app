@@ -21,7 +21,7 @@ deployments are included.
   cost ledger has no user identity. A dispatched attempt counts against quota,
   including uncertain provider failures or cancellation, preventing abuse.
 - `ContextBuilder` sends selected day/task, a bounded progress snapshot, course
-  curriculum, up to eight recent snippets, and optional manually approved memory.
+  curriculum, up to eight recent snippets, an extractive summary of older questions, and optional manually approved memory.
   Today is calculated in UTC. No profile name, email, account/token information,
   private attachments or whole roadmap is sent. Redaction is best effort:
   never place secrets or confidential material in questions. History off means
@@ -38,7 +38,8 @@ deployments are included.
   exist, and preview/explicit apply validates the original draft fingerprint.
   After application the student still must approve the goal in My Goals.
 - Quiz correct indices and explanations are stored only in a private table;
-  the client receives questions, choices and quiz ID. Grading is one-shot,
+  the client receives questions, choices and quiz ID. Supports multiple-choice,
+  true/false, conceptual and coding-output objective questions. Grading is one-shot,
   repeat submissions return the original grade.
 - External requests have fixed provider endpoints, no AI tools/actions, no
   arbitrary code execution, no cross-provider fallback, hard response/input
@@ -181,11 +182,11 @@ historical learning data. Use user-level deletion controls for content cleanup.
 ## Limitations / release holds
 
 Non-streaming structured responses only; stop waiting cancels persistence
-but cannot guarantee cancellation of provider charges. Summaries are bounded
-recent-message snippets, not model-generated long-conversation summaries.
+but cannot guarantee cancellation of provider charges. Conversation summaries are bounded extractive summaries of earlier user questions,
+not model-generated summaries.
 Explicit memory only. No file analysis, live web browsing, voice, resume
 analysis, mock interviews, embeddings or arbitrary code execution. Quiz
-supports four-choice objective questions, not open-ended evaluation.
+supports two- and four-choice objective questions, not open-ended evaluation.
 Roadmap enhancement is intentionally draft-only with deterministic scheduling
 rather than arbitrary AI-generated tasks across 365 days. Public records may
 be stale or sparse; source timestamps and links matter, and hosted model

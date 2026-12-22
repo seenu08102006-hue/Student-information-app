@@ -59,3 +59,41 @@ jobs:
         with:
           name: StudentSphere-AI-development-debug
           path: mobile_app/build/app/outputs/flutter-apk/app-debug.apk
+
+      - name: Compile optimized staging APKs (no production signing)
+        env:
+          STUDENTSPHERE_STAGING: "true"
+          STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_KEY: ${{ vars.STAGING_SUPABASE_ANON_KEY }}
+          PRODUCTION_URL: ${{ vars.SUPABASE_URL }}
+        run: |
+          if [ -n "$STAGING_URL" ]; then
+            test "$STAGING_URL" != "$PRODUCTION_URL"
+            test -n "$STAGING_KEY"
+          fi
+          flutter build apk --release --split-per-abi "--dart-define=SUPABASE_URL=$STAGING_URL" "--dart-define=SUPABASE_ANON_KEY=$STAGING_KEY" --dart-define=PLAY_BILLING_ENABLED=false --dart-define=UPDATE_MANIFEST_URL=
+      - name: Verify ABI-specific APK integrity
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          for abi in ("arm64-v8a","armeabi-v7a","x86_64"):
+              p=Path("build/app/outputs/flutter-apk") / f"app-{abi}-release.apk"
+              with ZipFile(p) as z:
+                  assert z.testzip() is None
+                  assert f"lib/{abi}/libapp.so" in z.namelist()
+                  assert f"lib/{abi}/libflutter.so" in z.namelist()
+              print(f"{abi}: {p.stat().st_size / 1000000:.2f} MB")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudentSphere-AI-staging-ARM64
+          path: mobile_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudentSphere-AI-staging-ARM32
+          path: mobile_app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudentSphere-AI-staging-x86-64
+          path: mobile_app/build/app/outputs/flutter-apk/app-x86_64-release.apk

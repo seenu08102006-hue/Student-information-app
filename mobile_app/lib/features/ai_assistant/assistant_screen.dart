@@ -38,6 +38,7 @@ class _AssistantWorkspaceState extends ConsumerState<_AssistantWorkspace> {
   late String _mode;
   String _difficulty = 'beginner';
   int _quizCount = 3;
+  String _quizType = 'multiple_choice';
   bool _loading = true, _busy = false, _historyView = false, _savedView = false, _moreThreads = false, _moreMessages = false;
   String? _error;
   AiJson? _pending;
@@ -191,7 +192,7 @@ class _AssistantWorkspaceState extends ConsumerState<_AssistantWorkspace> {
       }
       final request = retry && _pending != null && !_retryNew ? _pending! : <String,dynamic>{
         'thread_id': _threadId, 'request_key': goalRequestKey(), 'question': question, 'mode': mode,
-        'language': _languageInput.text.trim(), 'difficulty': _difficulty, 'quiz_count': _quizCount,
+        'language': _languageInput.text.trim(), 'difficulty': _difficulty, 'quiz_count': _quizCount, 'quiz_type': _quizType,
       };
       _pending = request; _retryNew = false;
       final response = await ref.read(apiProvider).assistantAsk(request);
@@ -337,7 +338,11 @@ class _AssistantWorkspaceState extends ConsumerState<_AssistantWorkspace> {
           IconButton(tooltip:'Language and difficulty',onPressed:_busy?null:_preferences,icon:const Icon(Icons.tune)),
         ]),
         if (!_usage.history) const Text('History off · each request is independent',style:TextStyle(fontSize:12)),
-        if (_mode=='quiz') Row(children:[const Text('Questions'),const SizedBox(width:8),DropdownButton<int>(value:_quizCount,
+        if (_mode=='quiz') Row(children:[
+          Expanded(child:DropdownButton<String>(value:_quizType,isExpanded:true,
+            items:const [DropdownMenuItem(value:'multiple_choice',child:Text('Multiple choice')),DropdownMenuItem(value:'true_false',child:Text('True / false')),DropdownMenuItem(value:'conceptual',child:Text('Conceptual')),DropdownMenuItem(value:'coding_output',child:Text('Coding output'))],
+            onChanged:_busy?null:(v)=>setState(()=>_quizType=v??'multiple_choice'))),
+          const SizedBox(width:8),const Text('Questions'),const SizedBox(width:8),DropdownButton<int>(value:_quizCount,
           items:[2,3,5,10].map((n)=>DropdownMenuItem(value:n,child:Text('$n'))).toList(),onChanged:_busy?null:(v)=>setState(()=>_quizCount=v??3))]),
         Row(crossAxisAlignment:CrossAxisAlignment.end,children:[
           Expanded(child:TextField(controller:_input,minLines:1,maxLines:4,maxLength:4000,

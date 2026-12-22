@@ -30,6 +30,10 @@ create table if not exists public.sp_assistant_messages(
  created_at timestamptz not null default now(), unique(thread_id,request_key,role)
 );
 create index if not exists sp_assistant_messages_thread on public.sp_assistant_messages(thread_id,id desc);
+create table if not exists public.sp_assistant_summaries(
+ thread_id uuid primary key references public.sp_assistant_threads(id) on delete cascade,
+ through_id bigint not null, summary text not null check(length(summary)<=1600), updated_at timestamptz not null default now()
+);
 create table if not exists public.sp_assistant_memory(
  user_id uuid not null references auth.users(id) on delete cascade,
  kind text not null check(kind in ('language','difficulty','style','learning_preference','revision_topic')),
@@ -169,7 +173,8 @@ begin
   return '{"ok":true}';
  elsif p_action='list' then
   return jsonb_build_object('items',coalesce((select jsonb_agg(to_jsonb(x)-'user_id' order by updated_at desc,id desc)
-    from (select * from sp_assistant_threads where user_id=me and title ilike '%'||left(coalesce(p_data->>'search',''),100)||'%'
+    from (select * from sp_assistant_threads th where user_id=me and (title ilike '%'||left(coalesce(p_data->>'search',''),100)||'%'
+     or exists(select 1 from sp_assistant_messages m where m.thread_id=th.id and to_tsvector('simple',coalesce(m.body->>'text','')) @@ plainto_tsquery('simple',left(coalesce(p_data->>'search',''),100))))
     order by updated_at desc,id desc limit 30 offset least(10000,greatest(0,coalesce((p_data->>'offset')::int,0)))) x),'[]'::jsonb));
  elsif p_action='saved' then
   return jsonb_build_object('items',coalesce((select jsonb_agg(to_jsonb(x) order by id desc) from
@@ -223,7 +228,8 @@ begin
   if q.result is not null then return q.result; end if;
   v:=p_data->'answers';
   if jsonb_typeof(v) is distinct from 'array' or jsonb_array_length(v)<>jsonb_array_length(q.questions)
-   or exists(select 1 from jsonb_array_elements(v) a where a::text not in ('0','1','2','3')) then raise exception 'Choose an answer for each question'; end if;
+   or exists(select 1 from jsonb_array_elements(v) a where a::text not in ('0','1','2','3'))
+   or exists(select 1 from jsonb_array_elements(q.questions) with ordinality a(j,n) where (v->>(n::int-1))::int>=jsonb_array_length(j->'choices')) then raise exception 'Choose an answer for each question'; end if;
   select jsonb_build_object('score',count(*) filter(where (j->>'correct')::integer=(v->>(n::int-1))::integer),
    'total',count(*),'review',jsonb_agg(jsonb_build_object('question',j->>'question','correct',j->'correct','choice',j->'choices'->((j->>'correct')::integer),
    'selected',v->(n::int-1),'explanation',j->>'explanation') order by n)) into graded
@@ -286,7 +292,7 @@ end $$;
 create or replace function public.sp_assistant_context(p_user uuid,p_key uuid,p_query text,p_language text,p_difficulty text)
 returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
 declare r sp_assistant_requests; t sp_assistant_threads; s sp_assistant_privacy; g sp_goals; prefs jsonb:='{}';
- selected integer; today_day integer; context jsonb:='{}'; history jsonb:='[]'; memories jsonb:='[]'; resources jsonb:='[]'; opportunities jsonb:='[]'; domain_keys text[]:='{}';
+ selected integer; today_day integer; context jsonb:='{}'; history jsonb:='[]'; prior_summary text:=''; memories jsonb:='[]'; resources jsonb:='[]'; opportunities jsonb:='[]'; domain_keys text[]:='{}';
 begin
  select * into r from sp_assistant_requests where user_id=p_user and request_key=p_key and status='pending';
  if not found then raise exception 'Unknown request'; end if;
@@ -297,6 +303,7 @@ begin
  if s.history and (s.personalization or (t.goal_id is null and t.event_id is null)) then
   select coalesce(jsonb_agg(jsonb_build_object('role',role,'text',left(body->>'text',900)) order by id),'[]') into history
    from (select id,role,body from sp_assistant_messages where thread_id=t.id order by id desc limit 8) x;
+  select summary into prior_summary from sp_assistant_summaries where thread_id=t.id;
  end if;
  if s.memory then select coalesce(jsonb_agg(jsonb_build_object('kind',kind,'value',value)),'[]') into memories from sp_assistant_memory where user_id=p_user; end if;
  if s.personalization then
@@ -316,6 +323,8 @@ begin
     'skipped_count',(select count(*) from sp_goal_progress where goal_id=g.id and state='skipped'),
     'total_tasks',(select coalesce(sum(jsonb_array_length(x->'tasks')),0) from jsonb_array_elements(g.plan->'days') x),
     'logged_seconds',(select coalesce(sum(seconds),0) from sp_goal_sessions where goal_id=g.id),
+    'selected_day_progress',coalesce((select jsonb_agg(jsonb_build_object('task',task_index,'state',state)) from sp_goal_progress where goal_id=g.id and day_number=selected),'[]'),
+    'recent_quiz_scores',case when s.history then coalesce((select jsonb_agg(to_jsonb(x)) from (select q.result->'score' as score,q.result->'total' as total from sp_assistant_quizzes q join sp_assistant_threads th on th.id=q.thread_id where th.user_id=p_user and th.goal_id=g.id and q.result is not null order by q.created_at desc limit 3) x),'[]') else '[]'::jsonb end,
     'recent_progress',coalesce((select jsonb_agg(to_jsonb(x)) from
       (select day_number,task_index,state,left(g.plan->'days'->(day_number-1)->'tasks'->task_index->>'title',150) as topic from sp_goal_progress where goal_id=g.id order by completed_at desc limit 12) x),'[]'),
     'course',jsonb_build_object('name',left(prefs->>'course',150),'platform',left(prefs->>'course_platform',100),
@@ -348,7 +357,7 @@ begin
      and (cardinality(domain_keys)=0 or sp_event_domains(e.id)&&domain_keys)))
     order by (e.id=t.event_id) desc nulls last,(to_tsvector('simple',e.title||' '||coalesce(e.summary,'')) @@ plainto_tsquery('simple',left(p_query,500))) desc,e.deadline asc nulls last,e.id desc limit 5) x;
  end if;
- return jsonb_build_object('context',context,'history',history,'memories',memories,'resources',resources,'opportunities',opportunities);
+ return jsonb_build_object('context',context,'history',history,'summary',coalesce(prior_summary,''),'memories',memories,'resources',resources,'opportunities',opportunities);
 end $$;
 
 create table if not exists public.sp_assistant_roadmaps(
@@ -362,7 +371,7 @@ create table if not exists public.sp_assistant_roadmaps(
 create or replace function public.sp_assistant_finish(p_user uuid,p_key uuid,p_success boolean,p_question text,p_response jsonb,
  p_quiz jsonb,p_roadmap jsonb,p_input integer,p_output integer)
 returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
-declare r sp_assistant_requests; s sp_assistant_privacy; t sp_assistant_threads; g sp_goals; m bigint;
+declare r sp_assistant_requests; s sp_assistant_privacy; t sp_assistant_threads; g sp_goals; m bigint; cutoff bigint; summary_text text;
 begin
  perform pg_advisory_xact_lock(70123981);
  select * into r from sp_assistant_requests where user_id=p_user and request_key=p_key and status='pending' for update;
@@ -374,9 +383,15 @@ begin
  input_tokens=greatest(0,coalesce(p_input,0)),output_tokens=greatest(0,coalesce(p_output,0)) where user_id=p_user and request_key=p_key;
  if not p_success then return '{"status":"failed"}'; end if;
  if s.history then
+  if r.feature='ai_quiz_generation' and p_quiz is null then raise exception 'Quiz missing'; end if;
+  if r.feature='ai_goal_generation' and p_roadmap is null then raise exception 'Proposal missing'; end if;
   if p_quiz is not null then
    if r.feature<>'ai_quiz_generation' then raise exception 'Invalid quiz feature'; end if;
+   if exists(select 1 from jsonb_array_elements(p_quiz) q where jsonb_array_length(q->'choices') not in (2,4) or (q->>'correct')::int not between 0 and jsonb_array_length(q->'choices')-1) then raise exception 'Invalid answer key'; end if;
    insert into sp_assistant_quizzes(id,thread_id,questions) values(p_key,t.id,p_quiz);
+   -- Independently derive the public projection; model prose cannot leak a key.
+   p_response:=jsonb_build_object('text','Choose one answer for each question.','mode','quiz','quiz_id',p_key,'references','[]'::jsonb,'followups','[]'::jsonb,
+    'questions',(select jsonb_agg(jsonb_build_object('question',j->'question','choices',j->'choices') order by n) from jsonb_array_elements(p_quiz) with ordinality a(j,n)));
   end if;
   if p_roadmap is not null then
    select * into g from sp_goals where id=t.goal_id and user_id=p_user and status='draft' for update;
@@ -387,6 +402,15 @@ begin
   insert into sp_assistant_messages(thread_id,request_key,role,body) values(t.id,p_key,'user',jsonb_build_object('text',left(p_question,4000)));
   insert into sp_assistant_messages(thread_id,request_key,role,body) values(t.id,p_key,'assistant',p_response) returning id into m;
   update sp_assistant_threads set updated_at=now(),title=case when title='New conversation' then left(p_question,70) else title end where id=t.id;
+  -- Extractive summary of earlier user questions, not inferred personal facts.
+  -- Bound historical storage and model context without sending another AI request.
+  select id into cutoff from sp_assistant_messages where thread_id=t.id order by id desc offset 7 limit 1;
+  if cutoff is not null then
+   select left(string_agg(left(body->>'text',190),'; ' order by id),1600) into summary_text from
+    (select id,body from sp_assistant_messages where thread_id=t.id and role='user' and id<cutoff order by id desc limit 8) x;
+   if summary_text is not null then insert into sp_assistant_summaries(thread_id,through_id,summary) values(t.id,cutoff,summary_text)
+    on conflict(thread_id) do update set through_id=excluded.through_id,summary=excluded.summary,updated_at=now(); end if;
+  end if;
  end if;
  return jsonb_build_object('status','success','message_id',m,'response',p_response);
 end $$;
@@ -415,7 +439,7 @@ end $$;
 
 do $$ declare t text; begin
  foreach t in array array['sp_assistant_test_users','sp_assistant_privacy','sp_assistant_threads','sp_assistant_messages','sp_assistant_memory',
- 'sp_assistant_requests','sp_assistant_quizzes','sp_assistant_roadmaps'] loop
+ 'sp_assistant_requests','sp_assistant_quizzes','sp_assistant_roadmaps','sp_assistant_summaries'] loop
  execute format('alter table public.%I enable row level security',t);
  execute format('revoke all on table public.%I from public,anon,authenticated',t);
  end loop;

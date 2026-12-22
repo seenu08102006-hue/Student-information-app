@@ -43,6 +43,7 @@ class _AssistantQuizState extends ConsumerState<AssistantQuiz> {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     if (_grade != null) ...[
       Text('Score: ${_grade!['score']}/${_grade!['total']}', style: Theme.of(context).textTheme.titleLarge),
+      if (aiRows(_grade!['review']).any((q)=>q['selected']!=q['correct'])) const Text('Revision: revisit the concepts in the missed questions below.'),
       for (final q in aiRows(_grade!['review'])) Padding(padding: const EdgeInsets.symmetric(vertical: 6),
         child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(q['selected'] == q['correct'] ? Icons.check_circle_outline : Icons.error_outline),
           title: Text('${q['question']}'), subtitle: Text('Correct: ${q['choice']}\n${q['explanation']}'))),

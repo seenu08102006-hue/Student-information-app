@@ -71,10 +71,11 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.textContaining('Day 365'),findsOneWidget);
     await tester.enterText(find.byType(TextField).last,'Explain the selected topic');
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Send question'));
     await tester.pumpAndSettle();
     expect(api.sent?['mode'],'learn');
-    expect(find.text('A fixture explanation',findRichText:true),findsOneWidget);
+    expect(tester.widget<AssistantMessageContent>(find.byType(AssistantMessageContent)).text,'A fixture explanation');
     expect(tester.takeException(),isNull);
   });
   testWidgets('quiz answer key appears only after submission',(tester)async{

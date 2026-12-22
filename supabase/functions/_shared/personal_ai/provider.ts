@@ -37,7 +37,7 @@ export function providerFactory(env:Env,feature:string):AIProvider {
    // This is a deterministic fixture provider, not an AI model. Never use real student data.
    const ct=payload.context?.goal;
    const text="TEST FIXTURE — "+(ct?.day?.topic??"general education")+". "+payload.question;
-   if(feature==="ai_quiz_generation")return {value:{text:"TEST FIXTURE quiz",references:[],followups:[],questions:Array.from({length:payload.quiz_count},(_,i)=>({question:"Fixture question "+(i+1),choices:["A","B","C","D"],correct:i%4,explanation:"Fixture explanation"}))},inputTokens:0,outputTokens:0};
+   if(feature==="ai_quiz_generation")return {value:{text:"TEST FIXTURE quiz",references:[],followups:[],questions:Array.from({length:payload.quiz_count},(_,i)=>({question:"Fixture question "+(i+1),choices:payload.quiz_type==="true_false"?["True","False"]:["A","B","C","D"],correct:i%(payload.quiz_type==="true_false"?2:4),explanation:"Fixture explanation"}))},inputTokens:0,outputTokens:0};
    if(feature==="ai_goal_generation")return {value:{text:"TEST FIXTURE roadmap preview",references:[],followups:[],enhancements:payload.base_phases.map((_:unknown,i:number)=>({index:i,practice:"Fixture practice "+(i+1)}))},inputTokens:0,outputTokens:0};
    return {value:{text,references:[],followups:["Summarize the concept"]},inputTokens:0,outputTokens:0};
   }};

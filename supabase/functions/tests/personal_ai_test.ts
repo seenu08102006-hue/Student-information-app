@@ -64,3 +64,33 @@ test("hosted model and costs must be explicitly configured",()=>{
  const model=providerFactory(k=>e[k],"ai_assistant");assert.equal(model.cost,17400);assert.equal(model.name,"openai");
  delete e.AI_MODEL_PRICES;assert.throws(()=>providerFactory(k=>e[k],"ai_assistant"));
 });
+test("true/false quiz has two choices and no leaked answer",async()=>{
+ const req=request("quiz",{quiz_type:"true_false",quiz_count:2}),p=providerFactory(env,req.feature),ctx=new ContextBuilder().build(req,raw,p);
+ const out=validateResponse(req,(await p.generate(ctx.system,ctx.data)).value,ctx);
+ assert.equal((out.body.questions as {choices:string[]}[])[0].choices.length,2);
+ assert(!JSON.stringify(out.body).includes('"correct"'));
+});
+test("hosted adapter makes a fixed, non-storing, tool-free request (mock transport)",async()=>{
+ const e:Record<string,string>={AI_ENABLED:"true",AI_PROVIDER:"openai",AI_HOSTED_APPROVED:"true",AI_MODEL:"gpt-5.4-mini",AI_ALLOWED_MODELS:"gpt-5.4-mini",OPENAI_API_KEY:"fixture",AI_MODEL_PRICES:'{"gpt-5.4-mini":{"input":0.75,"output":4.5}}',AI_DAILY_BUDGET:"100000",AI_MONTHLY_BUDGET:"1000000"};
+ const actualFetch=globalThis.fetch;let calls=0;
+ try{
+  globalThis.fetch=async(u,opts)=>{
+   calls++;assert.equal(u,"https://api.openai.com/v1/responses");
+   const b=JSON.parse(String(opts?.body));assert.equal(b.store,false);assert.equal(b.model,"gpt-5.4-mini");assert(!b.tools);assert.equal(opts?.redirect,"error");
+   return Response.json({status:"completed",output:[{content:[{type:"output_text",text:JSON.stringify({text:"Example",references:[],followups:[]})}]}],usage:{input_tokens:100,output_tokens:20}});
+  };
+  const p=providerFactory(k=>e[k],"ai_assistant");
+  const result=await p.generate("Fixture system","Fixture question");
+  assert.deepEqual(result,{value:{text:"Example",references:[],followups:[]},inputTokens:100,outputTokens:20});assert.equal(calls,1);
+ }finally{globalThis.fetch=actualFetch;}
+});
+test("provider failures are bounded and circuit breaker does not fall back",async()=>{
+ const e:Record<string,string>={AI_ENABLED:"true",AI_PROVIDER:"openai",AI_HOSTED_APPROVED:"true",AI_MODEL:"gpt-5.4-mini-fixture-breaker",AI_ALLOWED_MODELS:"gpt-5.4-mini-fixture-breaker",OPENAI_API_KEY:"fixture",AI_MODEL_PRICES:'{"gpt-5.4-mini-fixture-breaker":{"input":0.75,"output":4.5}}',AI_DAILY_BUDGET:"100000",AI_MONTHLY_BUDGET:"1000000"};
+ const original=globalThis.fetch;let count=0;
+ try{
+  globalThis.fetch=async()=>{count++;return new Response("Provider down",{status:503});};
+  const p=providerFactory(k=>e[k],"ai_assistant");
+  for(let i=0;i<4;i++)await assert.rejects(p.generate("fixture","fixture"));
+  assert.equal(count,3);
+ }finally{globalThis.fetch=original;}
+});
