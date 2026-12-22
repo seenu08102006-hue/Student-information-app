@@ -45,3 +45,25 @@ def test_server_reply_is_shown_but_never_the_password():
     assert "sender not allowed" in text
     assert secret not in text and "***" in text
     assert check_smtp.detail(ValueError("x")) == ""
+
+
+def test_idle_timeout_is_not_blamed_on_the_sender():
+    error = smtplib.SMTPSenderRefused(421, b"4.4.2 Idle timeout, bye bye", "a@b.c")
+    text = check_smtp.explain(error)
+    assert "idle" in text and "sender" not in text.split("not a problem")[0]
+    assert "Run the check again" in text
+
+
+def test_closing_a_dropped_connection_does_not_crash():
+    class Dropped:
+        closed = False
+
+        def quit(self):
+            raise smtplib.SMTPServerDisconnected("gone")
+
+        def close(self):
+            self.closed = True
+
+    server = Dropped()
+    check_smtp._close(server)
+    assert server.closed

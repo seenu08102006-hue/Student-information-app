@@ -36,6 +36,11 @@ def explain(error: BaseException, password: str = "") -> str:
                 "Generate an SMTP key instead (xsmtpsib-...)."
             )
         return hint
+    if getattr(error, "smtp_code", None) == 421:
+        return (
+            "The mail server closed the connection because it sat idle. This is "
+            "not a problem with your account or sender. Run the check again."
+        )
     if isinstance(error, smtplib.SMTPSenderRefused):
         return (
             "The login works, but the sender address was refused. Add and verify "
@@ -93,6 +98,13 @@ def send_test(server: smtplib.SMTP, sender: str, recipient: str) -> None:
     server.send_message(message)
 
 
+def _close(server: smtplib.SMTP) -> None:
+    try:
+        server.quit()
+    except Exception:  # noqa: BLE001 - the server may already have hung up
+        server.close()
+
+
 def main() -> int:
     print("SMTP login check (nothing typed here is saved or shown again).")
     host = input(f"Host [{DEFAULT_HOST}]: ").strip() or DEFAULT_HOST
@@ -102,6 +114,11 @@ def main() -> int:
     if not user or not password:
         print("Both the login and the key are needed.")
         return 2
+    # Ask everything first: the mail server hangs up on a connection that
+    # sits idle while you type.
+    sender = input("Test email: sender address (blank to skip the test email): ").strip()
+    recipient = input("Test email: send it to: ").strip() if sender else ""
+    print("Connecting...")
     try:
         server = check_login(host, port, user, password)
     except Exception as error:  # noqa: BLE001 - every failure gets an explanation
@@ -110,21 +127,19 @@ def main() -> int:
             print(detail(error, password))
         return 1
     print("OK: the mail server accepted the login. Use exactly these in Supabase.")
-    sender = input("Send a test email? Sender address (blank to skip): ").strip()
-    if sender:
-        recipient = input("Send it to: ").strip()
-        try:
-            send_test(server, sender, recipient)
-            print(f"Sent. Look in {recipient}'s inbox and spam folder.")
-        except Exception as error:  # noqa: BLE001
-            print(f"FAILED to send: {explain(error, password)}")
-            if detail(error, password):
-                print(detail(error, password))
-            return 1
-        finally:
-            server.quit()
-    else:
-        server.quit()
+    if not sender or not recipient:
+        _close(server)
+        return 0
+    try:
+        send_test(server, sender, recipient)
+        print(f"Sent. Look in {recipient}'s inbox and spam folder.")
+    except Exception as error:  # noqa: BLE001
+        print(f"FAILED to send: {explain(error, password)}")
+        if detail(error, password):
+            print(detail(error, password))
+        return 1
+    finally:
+        _close(server)
     return 0
 
 
