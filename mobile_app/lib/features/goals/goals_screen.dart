@@ -280,7 +280,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
     final canEdit=!_offline&&!_busy&&['active','paused'].contains(g['status']);
     final canTime=canEdit&&g['status']=='active';
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Row(children:[IconButton(onPressed:_day>1?()=>setState(()=>_day--):null,icon:const Icon(Icons.chevron_left)),Expanded(child:DropdownButton<int>(isExpanded:true,value:number,items:_days.map((d)=>DropdownMenuItem<int>(value:d['day_number'] as int,child:Text('Day ${d['day_number']} · ${d['date']}'))).toList(),onChanged:(v)=>setState(()=>_day=v??1))),IconButton(onPressed:_day<_days.length?()=>setState(()=>_day++):null,icon:const Icon(Icons.chevron_right))]),
+      Row(children:[IconButton(tooltip:'Previous day',onPressed:_day>1?()=>setState(()=>_day--):null,icon:const Icon(Icons.chevron_left)),Expanded(child:DropdownButton<int>(isExpanded:true,value:number,items:_days.map((d)=>DropdownMenuItem<int>(value:d['day_number'] as int,child:Text('Day ${d['day_number']} · ${d['date']}'))).toList(),onChanged:(v)=>setState(()=>_day=v??1))),IconButton(tooltip:'Next day',onPressed:_day<_days.length?()=>setState(()=>_day++):null,icon:const Icon(Icons.chevron_right))]),
       Text('${selected['topic']}',style:Theme.of(context).textTheme.headlineSmall),
       Text('${selected['learning_objective']} · ${selected['total_minutes']} minutes'),
       AssistantEntry(compact:true,title:'Explain this topic',initial:AssistantContext(goalId:g['id'] as String,day:number,label:label(g),mode:'learn')),
