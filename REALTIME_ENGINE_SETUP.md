@@ -10,15 +10,15 @@ deployed to production or released to students.
 | Phase | Status | Evidence |
 |---|---|---|
 | 1. Empty categories | Fixed | Causes: the app hard-coded "not connected"; the staging database had never received collected data (0 in every category, no collector run ever); five categories had no permitted source. Empty states now come from `sp_category_status` |
-| 2. Source registry, health | Done | `sp_sources` (35 coded sources + 16 candidates), health from `collector_runs`, admin on/off honoured, circuit breaker |
-| 3. Authorized sources | Partly | +14 employer internship boards, +6 official news feeds, all live-tested. Quizzes, workshops, conferences, scholarships: no source with a documented API or feed (see SOURCE_INTEGRATIONS.md). Organizer publishing and student suggestions can fill them |
-| 4. Official links, actions | Done | Category buttons, separate verified application link, closed registration, copy/share, report broken link / incorrect info |
+| 2. Source registry, health | Done | `sp_sources` (42 coded sources + 18 candidates), health from `collector_runs`, admin on/off honoured, circuit breaker |
+| 3. Authorized sources | Done; three categories thin | Every category has a live source: +18 employer internship boards, +6 news feeds, 2 open conference datasets, official AICTE notices. Quizzes, scholarships and workshops come only from AICTE notices (often none for days); "Notify me when available", organizers and suggestions cover the gap. See SOURCE_INTEGRATIONS.md |
+| 4. Official links, actions | Done | Category buttons, separate verified application link, closed registration, copy/share, report broken link / incorrect info. Category-specific facts as the source states them (contest duration and division, hackathon themes, paper authors/DOI/PDF, internship team, work mode and published stipend, conference field and ranking, open calls for talks); "Also on ..." links for the same item on other sources |
 | 5. Updates, lifecycle | Done | Update detection on the same row; lifecycle status for every item; closed postings detected on complete listings; cancellations and postponements via organizers or admins |
 | 6. Realtime app updates | Done, not device-tested | Database broadcasts on a private Realtime topic; app client with reconnect and "N new opportunities" pill |
 | 7. Fast collection | Done | Organizer webhook (measured on staging), WebSub receiver (no connected feed offers a hub), conditional requests, Retry-After, always-on worker (`run-worker`, Docker) |
-| 8. Notifications | Done; push needs Firebase | Server-planned outbox, digests, quiet hours, saved-item change alerts. Delivered by the app's background check today; Firebase push when configured |
-| 9. Admin, organizers | Done | Admin overview, alerts and actions; organizer verification requests; reviewed student suggestions |
-| 10. Testing | Done for server paths | 267 backend (PostgreSQL) + 146 (SQLite), 222 app, 47 Edge tests; staging end-to-end organizer test passes. Phone display latency not measurable from CI |
+| 8. Notifications | Done; push needs Firebase | Server-planned outbox, digests, quiet hours, saved-item change alerts, online/in-person and up to five places, "Notify me when available" on an empty category. Delivered by the app's background check today; Firebase push when configured |
+| 9. Admin, organizers | Done | Admin overview, alerts and actions; organizer verification requests; reviewed student suggestions; category checks for items collection could not classify with confidence |
+| 10. Testing | Done for server paths | 287 backend (PostgreSQL) + 160 (SQLite), 231 app, 47 Edge tests; staging live-delivery test across all nine categories (see REALTIME_PERFORMANCE_REPORT.md). Drawing on a phone's screen is not measurable from CI |
 
 ## How the pieces fit
 
@@ -39,15 +39,19 @@ Students                --suggest-->    sp_submissions --> admin review
 ## Database changes (all additive)
 
 Alembic (collector tables): `events.version_hash`, `updated_at`,
-`last_verified_at`, `closed_at`, `lifecycle_override`, `application_url`;
-table `source_cursors`.
+`last_verified_at`, `closed_at`, `lifecycle_override`, `application_url`,
+`details` (category facts), `review_reason` (category check), `alternates`
+(other sources' links); table `source_cursors`.
 
 Supabase migrations (`supabase/migrations/2026122300*.sql`): source registry
 and coverage; link reports; Realtime broadcast triggers; organizer
 publishing, requests and submissions; WebSub subscriptions and inbound queue;
-devices, notification settings and outbox; admin functions. `schema.sql`:
-lifecycle status, application link and timestamps in the event JSON;
-discovery hides closed and cancelled items and keeps still-listed postings.
+devices, notification settings (with modes and places) and outbox;
+category watches ("notify me"); admin functions including category checks;
+`sp_publishers.test_only` for staging tests. `schema.sql`: lifecycle status,
+application link, timestamps, details and "also listed" links in the event
+JSON; discovery hides closed and cancelled items and keeps still-listed
+postings.
 
 Older app builds ignore the new keys. New builds tolerate a database without
 the new functions.
@@ -113,9 +117,13 @@ Without it, notifications still arrive through the app's background check
 
 Gate: repository variable `STAGING_ENGINE_READY=true`. On a push the
 "Realtime engine checks" workflow then applies this branch's schema, deploys
-`publisher-webhook` and `websub` (no JWT: signatures authenticate), runs the
-controlled organizer test (test data removed), and collects real public data
-into staging. Delete the variable afterwards. Last run: 2026-12-22, all green.
+`publisher-webhook` and `websub` (no JWT: signatures authenticate), collects
+real public data into staging, and runs the live-delivery test: a temporary
+student (created and deleted through the Auth admin API, with the staging
+key read at run time from the Management API and masked) subscribes as the
+app does while a test-only organizer publishes one "[TEST]" item per
+category, extends and cancels one. Test items notify nobody, are hidden
+then deleted. Delete the variable afterwards.
 
 ## Production rollout (needs your explicit approval; not done)
 
