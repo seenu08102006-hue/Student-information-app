@@ -155,6 +155,7 @@ declare
     v_title     text := btrim(coalesce(p_payload ->> 'title', ''));
     v_doms      text[];
     v_result    jsonb;
+    v_new       boolean := false;
 begin
     select * into v_pub from public.sp_publishers where id = p_publisher and status = 'verified';
     if not found then
@@ -215,6 +216,7 @@ begin
                 now(), true, 'Published by a verified organizer', true,
                 md5(p_payload::text), now(), '')
             returning id into v_eid;
+            v_new := true;
         else
             update public.events set
                 title = v_title, summary = left(coalesce(p_payload ->> 'summary', summary), 4000),
@@ -231,6 +233,10 @@ begin
         delete from public.event_domains where event_id = v_eid;
         insert into public.event_domains (event_id, domain, rank)
         select v_eid, d, ordinality - 1 from unnest(v_doms) with ordinality as t(d, ordinality);
+        -- Matching students hear about a new listing (when notifications exist).
+        if v_new and to_regprocedure('public.sp_plan_new(integer[])') is not null then
+            perform public.sp_plan_new(array[v_eid]);
+        end if;
     else
         if v_eid is null then
             raise exception 'No such opportunity from this organization.' using errcode = 'P0002';

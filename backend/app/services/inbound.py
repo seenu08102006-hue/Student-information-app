@@ -114,6 +114,7 @@ async def run_worker(stop: asyncio.Event | None = None, inbound_every: float = 5
     content every few seconds, health and validators saved regularly. The
     schema is not touched here; deploy it separately (supabase-setup)."""
     from ..processing.ingest import load_validators, save_validators
+    from .notify import dispatch_outbox
     from .scheduler import Scheduler
     from .supabase_setup import _refresh_health, _switched_off
 
@@ -134,6 +135,7 @@ async def run_worker(stop: asyncio.Event | None = None, inbound_every: float = 5
         while not stop.is_set():
             try:
                 await asyncio.to_thread(process_inbound)
+                await asyncio.to_thread(dispatch_outbox)
                 if time.monotonic() - last_slow > 300:
                     last_slow = time.monotonic()
                     await asyncio.to_thread(_refresh_health)

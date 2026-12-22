@@ -49,6 +49,29 @@ bool get firebaseConfigured =>
 
 /// What a notification says. Kept pure so it can be tested, and worded the
 /// same way as the server's Firebase messages.
+/// One notification for server-planned rows (sp_my_notifications).
+({String title, String body, String payload}) buildPlannedMessage(List<Map<String, dynamic>> rows) {
+  if (rows.isEmpty) return (title: '', body: '', payload: 'feed');
+  String headline(Map<String, dynamic> row) => switch ('${row['kind']}') {
+        'deadline_extended' => 'Deadline extended',
+        'cancelled' => 'Cancelled',
+        'postponed' => 'Postponed',
+        'reopened' => 'Registration reopened',
+        _ => 'New ${'${row['category_label'] ?? 'opportunity'}'.toLowerCase()}',
+      };
+  if (rows.length == 1) {
+    final row = rows.single;
+    return (title: headline(row), body: '${row['title'] ?? ''}', payload: 'event:${row['event_id']}');
+  }
+  final names = rows.take(2).map((r) => '${r['title'] ?? ''}').join('; ');
+  final more = rows.length - 2;
+  return (
+    title: '${rows.length} updates for you',
+    body: more > 0 ? '$names and $more more' : names,
+    payload: 'tab:notifications',
+  );
+}
+
 ({String title, String body, String payload}) buildMessage(
   int count,
   List<Event> items,
@@ -353,6 +376,15 @@ class Notifications {
       // The open app may have renewed the login since this check started.
       readStoredSession: () => appStorage.read(key: StoreKeys.token),
     );
+    // Server-planned notifications first: they respect the student's
+    // frequency and quiet hours. An older server without them falls back to
+    // the client-side "new for me" check below.
+    List<Map<String, dynamic>>? planned;
+    try {
+      planned = await api.myNotifications();
+    } on ApiException catch (e) {
+      if (e.code != 'PGRST202') rethrow;
+    }
     final result = await api.newForMe(afterId: int.tryParse(cursorText ?? ''));
     final activeToken=AuthSession.decode(await appStorage.read(key: StoreKeys.token));
     if(activeToken?.subject==null||activeToken?.subject!=AuthSession.decode(token)?.subject)return 0;
@@ -388,6 +420,12 @@ class Notifications {
       );
     }
 
+    if (planned != null) {
+      if (planned.isEmpty) return reminder == null ? 0 : 1;
+      final message = buildPlannedMessage(planned);
+      await _show(message.title, message.body, message.payload);
+      return planned.length;
+    }
     if (result.count == 0 || result.items.isEmpty) {
       return reminder == null ? 0 : 1;
     }

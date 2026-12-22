@@ -216,6 +216,9 @@ def collect_once(apply: bool = True) -> int:
         _require_postgres()
     results, unchanged = asyncio.run(_collect_all())
     _refresh_health()
+    from .notify import dispatch_outbox
+
+    dispatch_outbox()
     found = sum(f for f, _ in results.values())
     inserted = sum(i for _, i in results.values())
     # "Not modified" is a healthy answer, not an empty one.

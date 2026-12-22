@@ -143,7 +143,7 @@ def test_setup_is_repeatable(db_url):
     assert again.returncode == 0, again.stdout + again.stderr
 
 
-@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs", "sp_event_reports", "source_cursors", "sp_publishers", "sp_publisher_deliveries", "sp_publisher_requests", "sp_submissions", "sp_websub_subscriptions", "sp_inbound"])
+@pytest.mark.parametrize("table", ["events", "users", "sp_profiles", "sp_saved", "sp_labels", "audit_log", "sp_sources", "collector_runs", "sp_event_reports", "source_cursors", "sp_publishers", "sp_publisher_deliveries", "sp_publisher_requests", "sp_submissions", "sp_websub_subscriptions", "sp_inbound", "sp_devices", "sp_notify_settings", "sp_notification_outbox"])
 @pytest.mark.parametrize("role_is_user", [False, True])
 def test_no_table_is_reachable_through_the_api(conn, table, role_is_user):
     user = _signup(conn, "a@example.com") if role_is_user else None
@@ -1268,3 +1268,136 @@ def test_pushed_feed_content_goes_through_the_normal_pipeline(db_url, conn):
     states = dict(conn.execute("select source_id, error from public.sp_inbound").fetchall())
     assert states["github_blog"] is None and "cannot read" in states["no_such_source"]
     assert conn.execute("select count(*) from public.sp_inbound where processed_at is null").fetchone()[0] == 0
+
+
+def _has_tzdata(conn) -> bool:
+    try:
+        conn.execute("select now() at time zone 'Asia/Kolkata'")
+        return True
+    except errors.InvalidParameterValue:
+        return False
+
+
+def _reset_notify(conn):
+    for table in ("sp_notification_outbox", "sp_devices", "sp_notify_settings", "sp_notification_preferences", "sp_saved"):
+        conn.execute(f"delete from public.{table}")
+
+
+def test_devices_follow_the_latest_account_and_stay_private(conn):
+    _reset_notify(conn)
+    a = _signup(conn, "dev-a@example.com")
+    b = _signup(conn, "dev-b@example.com")
+    token = "fcm-token-" + "x" * 30
+    _as(conn, a, "select public.sp_register_device(%s, 'android')", (token,))
+    _as(conn, b, "select public.sp_register_device(%s, 'android')", (token,))  # same phone, new account
+    assert conn.execute("select user_id::text from public.sp_devices where token = %s", (token,)).fetchone()[0] == b
+    _as(conn, a, "select public.sp_unregister_device(%s)", (token,))  # not a's any more: no effect
+    assert conn.execute("select count(*) from public.sp_devices").fetchone()[0] == 1
+    with pytest.raises(errors.InsufficientPrivilege):
+        _as(conn, None, "select public.sp_register_device(%s, 'android')", (token,))
+
+
+def test_notify_settings_validate_and_shape_delivery_time(conn):
+    _reset_notify(conn)
+    if not _has_tzdata(conn):
+        pytest.skip("this PostgreSQL build has no time-zone database (Supabase and CI do)")
+    from psycopg.types.json import Jsonb
+    user = _signup(conn, "times@example.com")
+    assert _as(conn, user, "select public.sp_notify_settings_get()")["frequency"] == "immediate"
+    for bad in ({"frequency": "hourly"}, {"timezone": "Mars/Base"}, {"quiet_start": 22}):
+        with pytest.raises(errors.InvalidParameterValue):
+            _as(conn, user, "select public.sp_notify_settings_set(%s)", (Jsonb(bad),))
+
+    def due(local_now: str):
+        return conn.execute(
+            "select (public.sp_next_delivery(%s, (%s::timestamp at time zone 'Asia/Kolkata')) at time zone 'Asia/Kolkata')::text",
+            (user, local_now),
+        ).fetchone()[0]
+
+    assert due("2026-12-23 14:00") == "2026-12-23 14:00:00"
+    _as(conn, user, "select public.sp_notify_settings_set(%s)", (Jsonb({"quiet_start": 22, "quiet_end": 7}),))
+    assert due("2026-12-23 23:30") == "2026-12-24 07:00:00"
+    assert due("2026-12-24 03:00") == "2026-12-24 07:00:00"
+    assert due("2026-12-24 12:00") == "2026-12-24 12:00:00"
+    _as(conn, user, "select public.sp_notify_settings_set(%s)", (Jsonb({"frequency": "daily"}),))
+    assert due("2026-12-23 09:00") == "2026-12-24 08:00:00"
+    _as(conn, user, "select public.sp_notify_settings_set(%s)", (Jsonb({"frequency": "weekly"}),))
+    assert due("2026-12-23 09:00") == "2026-12-28 08:00:00"  # next Monday
+    _as(conn, user, "select public.sp_notify_settings_set(%s)", (Jsonb({"frequency": "off"}),))
+    assert due("2026-12-23 09:00") is None
+
+
+def test_new_items_are_planned_for_matching_students_once_and_capped(conn):
+    _reset_notify(conn)
+    from psycopg.types.json import Jsonb
+    ai = _signup(conn, "ai-fan@example.com", domains=["ai"])
+    law = _signup(conn, "law-fan@example.com", domains=["law"])
+    picky = _signup(conn, "picky@example.com", domains=["ai"])
+    off = _signup(conn, "off@example.com", domains=["ai"])
+    conn.execute("insert into public.sp_notification_preferences (user_id, categories, verified_only) values (%s, '{contest}', false)", (picky,))
+    _as(conn, off, "select public.sp_notify_settings_set(%s)", (Jsonb({"frequency": "off"}),))
+    hack = _event(conn, "Sample AI hackathon to notify", "hackathon", ["ai"], deadline_in_days=10)
+    closed = _event(conn, "Sample closed AI hackathon", "hackathon", ["ai"], deadline_in_days=-1)
+    planned = conn.execute("select public.sp_plan_new(%s)", ([hack, closed],)).fetchone()[0]
+    rows = conn.execute("select user_id::text, event_id from public.sp_notification_outbox").fetchall()
+    assert rows == [(ai, hack)] and planned == 1  # not law, not picky (contest only), not off, not closed
+    assert conn.execute("select public.sp_plan_new(%s)", ([hack],)).fetchone()[0] == 0  # no duplicates
+    many = [_event(conn, f"Sample AI paper {i}", "research", ["ai"]) for i in range(25)]
+    conn.execute("select public.sp_plan_new(%s)", (many,))
+    count = conn.execute("select count(*) from public.sp_notification_outbox where user_id = %s and event_id = any(%s)", (ai, many)).fetchone()[0]
+    assert count == 20
+
+
+def test_saved_items_notify_about_extensions_and_cancellations(conn):
+    _reset_notify(conn)
+    saver = _signup(conn, "saver@example.com", domains=["law"])
+    other = _signup(conn, "other-saver@example.com")
+    event_id = _event(conn, "Sample saved workshop", "workshop", ["law"], deadline_in_days=5)
+    _as(conn, saver, "select public.sp_save(%s)", (event_id,))
+    conn.execute("update public.events set deadline = deadline + interval '7 days' where id = %s", (event_id,))
+    conn.execute("update public.events set last_verified_at = now() where id = %s", (event_id,))  # nothing to say
+    conn.execute("update public.events set lifecycle_override = 'cancelled' where id = %s", (event_id,))
+    kinds = sorted(r[0] for r in conn.execute("select kind from public.sp_notification_outbox where user_id = %s", (saver,)))
+    assert kinds == ["cancelled", "deadline_extended"]
+    assert conn.execute("select count(*) from public.sp_notification_outbox where user_id = %s", (other,)).fetchone()[0] == 0
+
+
+def test_delivery_by_pull_and_push_never_sends_twice(conn):
+    _reset_notify(conn)
+    from psycopg.types.json import Jsonb
+    a = _signup(conn, "pull@example.com", domains=["ai"])
+    b = _signup(conn, "push@example.com", domains=["ai"])
+    later = _signup(conn, "digest@example.com", domains=["ai"])
+    tz = _has_tzdata(conn)
+    if tz:
+        _as(conn, later, "select public.sp_notify_settings_set(%s)", (Jsonb({"frequency": "weekly"}),))
+    else:
+        _as(conn, later, "select public.sp_notify_settings_set(%s)", (Jsonb({"frequency": "off"}),))
+    token = "fcm-token-" + "y" * 30
+    _as(conn, b, "select public.sp_register_device(%s, 'android')", (token,))
+    event_id = _event(conn, "Sample AI quiz to deliver", "quiz", ["ai"], deadline_in_days=10)
+    conn.execute("select public.sp_plan_new(%s)", ([event_id],))
+    pulled = _as(conn, a, "select public.sp_my_notifications()")["items"]
+    assert [i["event_id"] for i in pulled] == [event_id] and pulled[0]["kind"] == "new"
+    assert _as(conn, a, "select public.sp_my_notifications()")["items"] == []  # already delivered
+    assert _as(conn, later, "select public.sp_my_notifications()")["items"] == []  # weekly digest not due yet
+    claimed = conn.execute("select id, user_id::text, tokens from public.sp_outbox_claim(10)").fetchall()
+    assert [(c[1], c[2]) for c in claimed] == [(b, [token])]  # only students with a device
+    conn.execute("select public.sp_outbox_done(%s, %s)", ([claimed[0][0]], [token]))
+    assert _as(conn, b, "select public.sp_my_notifications()")["items"] == []  # pushed, not pulled again
+    assert conn.execute("select count(*) from public.sp_devices").fetchone()[0] == 0  # dead token removed
+    for fn in ("select public.sp_plan_new(array[1])", "select * from public.sp_outbox_claim(1)",
+               "select public.sp_outbox_done(array[1]::bigint[], array[]::text[])"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            _as(conn, a, fn)
+
+
+def test_an_organizer_publish_notifies_matching_students(conn):
+    _reset_notify(conn)
+    fan = _signup(conn, "robot-fan@example.com", domains=["robotics"])
+    pub, _ = _publisher(conn, _admin(conn, "admin2@example.com"))
+    result = _deliver(conn, pub, "delivery-notify-1", action="publish", external_id="robo-1",
+                      title="Sample Robotics Workshop", category="workshop",
+                      url="https://events.sample-univ.edu/robo", domains=["robotics"])
+    assert conn.execute("select count(*) from public.sp_notification_outbox where user_id = %s and event_id = %s",
+                        (fan, result["event_id"])).fetchone()[0] == 1

@@ -1,0 +1,288 @@
+-- Server-planned notifications.
+--
+-- Planning decides who should hear about what (domains, categories, the Pro
+-- category/verified preferences, frequency, quiet hours) and writes one
+-- outbox row per student and item and kind (duplicates impossible).
+-- Delivery: the app's background check collects due rows
+-- (sp_my_notifications, works without Firebase); when Firebase is
+-- configured, the collector worker pushes them first (sp_outbox_claim/done).
+-- Whichever channel delivers first marks the row sent.
+
+create table if not exists public.sp_devices (
+    token        text primary key check (char_length(token) between 20 and 4096),
+    user_id      uuid not null references auth.users (id) on delete cascade,
+    platform     text not null default 'android' check (platform in ('android', 'ios', 'web')),
+    created_at   timestamptz not null default now(),
+    last_seen_at timestamptz not null default now()
+);
+create index if not exists sp_devices_user on public.sp_devices (user_id);
+alter table public.sp_devices enable row level security;
+revoke all on public.sp_devices from public, anon, authenticated;
+
+create table if not exists public.sp_notify_settings (
+    user_id     uuid primary key references auth.users (id) on delete cascade,
+    frequency   text not null default 'immediate' check (frequency in ('immediate', 'daily', 'weekly', 'off')),
+    quiet_start smallint check (quiet_start between 0 and 23),
+    quiet_end   smallint check (quiet_end between 0 and 23),
+    timezone    text not null default 'Asia/Kolkata',
+    updated_at  timestamptz not null default now()
+);
+alter table public.sp_notify_settings enable row level security;
+revoke all on public.sp_notify_settings from public, anon, authenticated;
+
+create table if not exists public.sp_notification_outbox (
+    id         bigserial primary key,
+    user_id    uuid not null references auth.users (id) on delete cascade,
+    event_id   integer not null references public.events (id) on delete cascade,
+    kind       text not null check (kind in ('new', 'deadline_extended', 'cancelled', 'postponed', 'reopened')),
+    due_at     timestamptz not null,
+    created_at timestamptz not null default now(),
+    claimed_at timestamptz,
+    sent_at    timestamptz,
+    channel    text check (channel in ('push', 'pull')),
+    unique (user_id, event_id, kind)
+);
+create index if not exists sp_outbox_due on public.sp_notification_outbox (due_at) where sent_at is null;
+alter table public.sp_notification_outbox enable row level security;
+revoke all on public.sp_notification_outbox from public, anon, authenticated;
+
+-- ---------------------------------------------------------------- devices
+create or replace function public.sp_register_device(p_token text, p_platform text default 'android')
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+    v_me uuid := public.sp_uid();
+begin
+    -- A token belongs to whoever registered it last: after an account switch
+    -- on the same phone, the previous account no longer receives pushes.
+    insert into public.sp_devices (token, user_id, platform)
+    values (p_token, v_me, coalesce(nullif(p_platform, ''), 'android'))
+    on conflict (token) do update set user_id = excluded.user_id, last_seen_at = now();
+    return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.sp_register_device(text, text) from public, anon;
+grant execute on function public.sp_register_device(text, text) to authenticated;
+
+create or replace function public.sp_unregister_device(p_token text)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+    delete from public.sp_devices where token = p_token and user_id = public.sp_uid();
+    return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.sp_unregister_device(text) from public, anon;
+grant execute on function public.sp_unregister_device(text) to authenticated;
+
+-- --------------------------------------------------------------- settings
+create or replace function public.sp_notify_settings_get()
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+    v_me uuid := public.sp_uid();
+    s public.sp_notify_settings;
+begin
+    select * into s from public.sp_notify_settings where user_id = v_me;
+    return jsonb_build_object(
+        'frequency', coalesce(s.frequency, 'immediate'),
+        'quiet_start', s.quiet_start, 'quiet_end', s.quiet_end,
+        'timezone', coalesce(s.timezone, 'Asia/Kolkata'));
+end $$;
+revoke all on function public.sp_notify_settings_get() from public, anon;
+grant execute on function public.sp_notify_settings_get() to authenticated;
+
+create or replace function public.sp_notify_settings_set(p jsonb)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+    v_me    uuid := public.sp_uid();
+    v_freq  text := coalesce(p ->> 'frequency', 'immediate');
+    v_tz    text := coalesce(nullif(p ->> 'timezone', ''), 'Asia/Kolkata');
+    v_start smallint := (p ->> 'quiet_start')::smallint;
+    v_end   smallint := (p ->> 'quiet_end')::smallint;
+begin
+    if v_freq not in ('immediate', 'daily', 'weekly', 'off') then
+        raise exception 'Unknown frequency.' using errcode = '22023';
+    end if;
+    if p ? 'timezone' then
+        begin
+            perform now() at time zone v_tz;
+        exception when others then
+            raise exception 'Unknown time zone.' using errcode = '22023';
+        end;
+    end if;
+    if (v_start is null) <> (v_end is null) then
+        raise exception 'Give both quiet-hours start and end, or neither.' using errcode = '22023';
+    end if;
+    insert into public.sp_notify_settings (user_id, frequency, quiet_start, quiet_end, timezone)
+    values (v_me, v_freq, v_start, v_end, v_tz)
+    on conflict (user_id) do update set frequency = excluded.frequency, quiet_start = excluded.quiet_start,
+        quiet_end = excluded.quiet_end, timezone = excluded.timezone, updated_at = now();
+    return public.sp_notify_settings_get();
+end $$;
+revoke all on function public.sp_notify_settings_set(jsonb) from public, anon;
+grant execute on function public.sp_notify_settings_set(jsonb) to authenticated;
+
+-- ---------------------------------------------------------------- planning
+-- When a notification for this student may go out: now, after quiet hours,
+-- at the next 08:00 (daily digest) or next Monday 08:00 (weekly), in the
+-- student's time zone. Null: notifications are off.
+create or replace function public.sp_next_delivery(p_user uuid, p_now timestamptz default now())
+returns timestamptz language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+    s       public.sp_notify_settings;
+    v_tz    text;
+    v_local timestamp;
+    v_hour  int;
+    v_at    timestamp;
+begin
+    select * into s from public.sp_notify_settings where user_id = p_user;
+    if not found or (s.frequency = 'immediate' and (s.quiet_start is null or s.quiet_start = s.quiet_end)) then
+        return p_now;  -- the common case needs no time-zone arithmetic
+    end if;
+    if s.frequency = 'off' then
+        return null;
+    end if;
+    v_tz := s.timezone;
+    v_local := p_now at time zone v_tz;
+    if found and s.frequency = 'daily' then
+        v_at := date_trunc('day', v_local) + interval '8 hours';
+        if v_at <= v_local then v_at := v_at + interval '1 day'; end if;
+        return v_at at time zone v_tz;
+    end if;
+    if found and s.frequency = 'weekly' then
+        v_at := date_trunc('week', v_local) + interval '8 hours';
+        if v_at <= v_local then v_at := v_at + interval '7 days'; end if;
+        return v_at at time zone v_tz;
+    end if;
+    if found and s.quiet_start is not null and s.quiet_start <> s.quiet_end then
+        v_hour := extract(hour from v_local);
+        if (s.quiet_start < s.quiet_end and v_hour >= s.quiet_start and v_hour < s.quiet_end)
+           or (s.quiet_start > s.quiet_end and (v_hour >= s.quiet_start or v_hour < s.quiet_end)) then
+            v_at := date_trunc('day', v_local) + make_interval(hours => s.quiet_end);
+            if v_at <= v_local then v_at := v_at + interval '1 day'; end if;
+            return v_at at time zone v_tz;
+        end if;
+    end if;
+    return p_now;
+end $$;
+revoke all on function public.sp_next_delivery(uuid, timestamptz) from public, anon, authenticated;
+
+-- New items: students whose domains and (Pro) category/verified preferences
+-- match. At most 20 new-item rows per student per call, so a burst never
+-- floods anyone. Service-only.
+create or replace function public.sp_plan_new(p_ids integer[])
+returns integer language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+    planned integer;
+begin
+    with candidates as (
+        select e.id, e.category, e.verified, public.sp_event_domains(e.id) as doms
+        from public.sp_recent_events() e
+        where e.id = any(p_ids)
+          and public.sp_event_status(e) not in ('registration_closed', 'completed', 'cancelled')
+    ), matches as (
+        select p.user_id, c.id as event_id,
+               row_number() over (partition by p.user_id order by c.id desc) as n
+        from public.sp_profiles p
+        join candidates c on cardinality(p.domains) = 0 or c.doms && p.domains
+        left join public.sp_notification_preferences np on np.user_id = p.user_id
+        where (np.user_id is null or cardinality(np.categories) = 0 or c.category = any(np.categories))
+          and (np.user_id is null or not np.verified_only or c.verified)
+    ), timed as (
+        select m.user_id, m.event_id, public.sp_next_delivery(m.user_id) as due
+        from matches m where m.n <= 20
+    )
+    insert into public.sp_notification_outbox (user_id, event_id, kind, due_at)
+    select user_id, event_id, 'new', due from timed where due is not null
+    on conflict (user_id, event_id, kind) do nothing;
+    get diagnostics planned = row_count;
+    return planned;
+end $$;
+revoke all on function public.sp_plan_new(integer[]) from public, anon, authenticated;
+
+-- Changes to an item students saved: deadline extended, cancelled,
+-- postponed, reopened.
+create or replace function public.sp_plan_saved_changes()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+    insert into public.sp_notification_outbox (user_id, event_id, kind, due_at)
+    select s.user_id, ch.id, ch.kind, public.sp_next_delivery(s.user_id)
+    from (
+        select n.id,
+               case
+                   when n.lifecycle_override = 'cancelled' and o.lifecycle_override <> 'cancelled' then 'cancelled'
+                   when n.lifecycle_override = 'postponed' and o.lifecycle_override <> 'postponed' then 'postponed'
+                   when o.closed_at is not null and n.closed_at is null then 'reopened'
+                   when n.deadline > o.deadline then 'deadline_extended'
+               end as kind
+        from new_rows n join old_rows o on o.id = n.id
+    ) ch
+    join public.sp_saved s on s.event_id = ch.id
+    where ch.kind is not null and public.sp_next_delivery(s.user_id) is not null
+    on conflict (user_id, event_id, kind) do nothing;
+    return null;
+end $$;
+revoke all on function public.sp_plan_saved_changes() from public, anon, authenticated;
+
+drop trigger if exists sp_events_plan_saved on public.events;
+create trigger sp_events_plan_saved
+    after update on public.events
+    referencing old table as old_rows new table as new_rows
+    for each statement execute function public.sp_plan_saved_changes();
+
+-- ---------------------------------------------------------------- delivery
+-- Pull: the app's background check collects what is due for this student.
+create or replace function public.sp_my_notifications(p_limit integer default 20)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+    v_me uuid := public.sp_uid();
+    result jsonb;
+begin
+    with due as (
+        update public.sp_notification_outbox o set sent_at = now(), channel = 'pull'
+        where o.id in (
+            select id from public.sp_notification_outbox
+            where user_id = v_me and sent_at is null and due_at <= now()
+            order by due_at, id limit least(greatest(p_limit, 1), 50)
+            for update skip locked)
+        returning o.event_id, o.kind
+    )
+    select coalesce(jsonb_agg(jsonb_build_object(
+               'event_id', d.event_id, 'kind', d.kind, 'title', e.title,
+               'category', e.category, 'category_label', coalesce(l.label, e.category))
+           order by d.event_id desc), '[]'::jsonb)
+      into result
+      from due d join public.events e on e.id = d.event_id
+      left join public.sp_labels l on l.kind = 'category' and l.key = e.category;
+    return jsonb_build_object('items', result);
+end $$;
+revoke all on function public.sp_my_notifications(integer) from public, anon;
+grant execute on function public.sp_my_notifications(integer) to authenticated;
+
+-- Push: the worker claims due rows for students with a registered device.
+create or replace function public.sp_outbox_claim(p_limit integer default 100)
+returns table (id bigint, user_id uuid, event_id integer, kind text, title text, tokens text[])
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+    return query
+    with picked as (
+        update public.sp_notification_outbox o set claimed_at = now()
+        where o.id in (
+            select x.id from public.sp_notification_outbox x
+            where x.sent_at is null and x.due_at <= now()
+              and (x.claimed_at is null or x.claimed_at < now() - interval '10 minutes')
+              and exists (select 1 from public.sp_devices d where d.user_id = x.user_id)
+            order by x.due_at, x.id limit least(greatest(p_limit, 1), 500)
+            for update skip locked)
+        returning o.id, o.user_id, o.event_id, o.kind
+    )
+    select p.id, p.user_id, p.event_id, p.kind, e.title::text,
+           (select array_agg(d.token) from public.sp_devices d where d.user_id = p.user_id)
+    from picked p join public.events e on e.id = p.event_id;
+end $$;
+revoke all on function public.sp_outbox_claim(integer) from public, anon, authenticated;
+
+create or replace function public.sp_outbox_done(p_sent bigint[], p_dead_tokens text[])
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+    update public.sp_notification_outbox set sent_at = now(), channel = 'push'
+    where id = any(p_sent) and sent_at is null;
+    delete from public.sp_devices where token = any(p_dead_tokens);
+end $$;
+revoke all on function public.sp_outbox_done(bigint[], text[]) from public, anon, authenticated;

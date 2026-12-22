@@ -19,6 +19,7 @@ from datetime import datetime
 
 from ..collectors.base import RawItem
 from ..processing.ingest import close_missing, has_succeeded_before, ingest_items, record_run
+from .notify import plan_new
 from .push import notify_new_events
 
 log = logging.getLogger("studentpulse.pipeline")
@@ -46,6 +47,7 @@ def process_batch(batch: Batch) -> tuple[int, int]:
     # Never notify about a source's first fill of an empty table.
     if new_ids and warmed_up:
         notify_new_events(new_ids)
+        plan_new(new_ids)
     return found, len(new_ids)
 
 

@@ -535,6 +535,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
           const SectionLabel('Learning'),
           const AssistantEntry(),
           _Tile(icon: Icons.flag_outlined, label: 'My Goals', onTap: () => context.push('/goals')),
+          _Tile(icon: Icons.notifications_active_outlined, label: 'Notification settings', onTap: () => context.push('/notification-settings')),
           _Tile(icon: Icons.add_link_rounded, label: 'Suggest an opportunity', onTap: () => context.push('/suggest')),
           _Tile(icon: Icons.verified_outlined, label: 'Publish as an organization', onTap: () => context.push('/publish')),
           const SizedBox(height: 26),

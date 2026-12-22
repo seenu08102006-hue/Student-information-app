@@ -141,6 +141,8 @@ class _AppShellState extends ConsumerState<AppShell>
       if (id != null) context.push('/event/$id');
     } else if (payload == 'saved') {
       _select(Tabs.saved);
+    } else if (payload == 'tab:notifications') {
+      _select(Tabs.notifications);
     } else {
       widget.navigationShell.goBranch(Tabs.home);
     }

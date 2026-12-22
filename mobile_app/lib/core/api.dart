@@ -733,7 +733,30 @@ class ApiClient {
 
   /// Instant push needs a server of our own; this version uses the phone's
   /// 15-minute background check instead.
-  Future<void> registerDevice(String token) async {}
+  /// Push token for this phone (Firebase). The server moves a token to the
+  /// latest account that registers it.
+  Future<void> registerDevice(String token) async {
+    await _rpc('sp_register_device', {'p_token': token, 'p_platform': 'android'});
+  }
+
+  Future<void> unregisterDevice(String token) async {
+    await _rpc('sp_unregister_device', {'p_token': token});
+  }
+
+  /// Server-planned notifications that are due now (respects the student's
+  /// frequency and quiet hours). Each row is delivered once.
+  Future<List<Map<String, dynamic>>> myNotifications() async {
+    final result = await _rpc('sp_my_notifications', {'p_limit': 20});
+    return [
+      for (final row in (result['items'] as List? ?? const []))
+        if (row is Map) Map<String, dynamic>.from(row),
+    ];
+  }
+
+  Future<Map<String, dynamic>> notifySettings() => _rpc('sp_notify_settings_get');
+
+  Future<Map<String, dynamic>> setNotifySettings(Map<String, dynamic> settings) =>
+      _rpc('sp_notify_settings_set', {'p': settings});
 
   // --- plans and billing --------------------------------------------------------------
 
