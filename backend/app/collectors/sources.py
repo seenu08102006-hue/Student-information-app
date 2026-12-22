@@ -339,6 +339,120 @@ class RssCollector(Collector):
         return items
 
 
+# --------------------------------------------------------------------------
+# Employer job boards - public, employer-published job board APIs (Greenhouse
+# Job Board API, Lever Postings API). Only internships are kept; every item
+# links to the employer's own posting, where students apply.
+# --------------------------------------------------------------------------
+_INTERN = re.compile(r"\bintern(s|ship|ships)?\b|\btrainee\b|\bapprentice(ship)?\b|\bco-?op\b", re.I)
+
+
+def is_internship(*texts: str) -> bool:
+    return any(_INTERN.search(t or "") for t in texts)
+
+
+class GreenhouseCollector(Collector):
+    source_type = "api"
+    categories = ("internship",)
+    collection_tier = 3
+    interval_seconds = 3600
+
+    def __init__(self, board: str, company: str, domain: str = "") -> None:
+        self.board = board
+        self.company = company
+        self.name = f"greenhouse_{board}"
+        self.label = f"{company} internships (Greenhouse)"
+        self.URL = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs"
+        self.website_url = f"https://job-boards.greenhouse.io/{board}"
+        # Postings live on Greenhouse's hosted boards or the employer's site.
+        self.trusted_hosts = ("greenhouse.io", domain) if domain else ("greenhouse.io",)
+
+    async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
+        response = await polite_get(client, self.URL)
+        items: list[RawItem] = []
+        for job in response.json().get("jobs", []):
+            title = strip_html(job.get("title"))
+            url = job.get("absolute_url") or ""
+            if not title or not url.startswith("https://") or not is_internship(title):
+                continue
+            location = strip_html((job.get("location") or {}).get("name", ""))
+            items.append(
+                RawItem(
+                    title=title,
+                    url=url,
+                    summary=f"{self.company} internship. Location: {location or 'not specified'}.",
+                    organizer=self.company,
+                    location=location,
+                    # first_published is the employer's own publication time;
+                    # updated_at is not, so it is never shown as one.
+                    published_at=job.get("first_published"),
+                    external_id=f"{self.board}:{job.get('id')}",
+                    category_hint="internship",
+                    extra_text=f"internship {title} {location}",
+                )
+            )
+        return items
+
+
+class LeverCollector(Collector):
+    source_type = "api"
+    categories = ("internship",)
+    collection_tier = 3
+    interval_seconds = 3600
+
+    def __init__(self, company_id: str, company: str) -> None:
+        self.company_id = company_id
+        self.company = company
+        self.name = f"lever_{company_id}"
+        self.label = f"{company} internships (Lever)"
+        self.URL = f"https://api.lever.co/v0/postings/{company_id}"
+        self.website_url = f"https://jobs.lever.co/{company_id}"
+        self.trusted_hosts = ("lever.co",)
+
+    async def fetch(self, client: httpx.AsyncClient) -> list[RawItem]:
+        response = await polite_get(client, self.URL, params={"mode": "json"})
+        items: list[RawItem] = []
+        for job in response.json():
+            title = strip_html(job.get("text"))
+            url = job.get("hostedUrl") or ""
+            categories = job.get("categories") or {}
+            commitment = categories.get("commitment") or ""
+            if not title or not url.startswith("https://") or not is_internship(title, commitment):
+                continue
+            location = strip_html(categories.get("location") or "")
+            items.append(
+                RawItem(
+                    title=title,
+                    url=url,
+                    summary=squeeze(strip_html(job.get("descriptionPlain") or ""), 600),
+                    organizer=self.company,
+                    location=location,
+                    published_at=epoch_to_iso((job.get("createdAt") or 0) / 1000),
+                    external_id=f"{self.company_id}:{job.get('id')}",
+                    category_hint="internship",
+                    extra_text=f"internship {title} {categories.get('team') or ''} {location}",
+                )
+            )
+        return items
+
+
+# Boards checked live on 2026-12-22 to exist and to list internship roles.
+GREENHOUSE_BOARDS = [
+    ("rubrik", "Rubrik", "rubrik.com"), ("stripe", "Stripe", "stripe.com"),
+    ("databricks", "Databricks", "databricks.com"), ("cloudflare", "Cloudflare", ""),
+    ("figma", "Figma", ""), ("coinbase", "Coinbase", "coinbase.com"),
+    ("robinhood", "Robinhood", ""), ("airbnb", "Airbnb", "airbnb.com"),
+    ("mongodb", "MongoDB", "mongodb.com"), ("datadog", "Datadog", "datadoghq.com"),
+    ("scaleai", "Scale AI", ""),
+]
+LEVER_COMPANIES = [("paytm", "Paytm"), ("zeta", "Zeta"), ("palantir", "Palantir")]
+
+for _board, _company, _domain in GREENHOUSE_BOARDS:
+    register(GreenhouseCollector(_board, _company, _domain))
+for _company_id, _company in LEVER_COMPANIES:
+    register(LeverCollector(_company_id, _company))
+
+
 DEFAULT_FEEDS = [
     {
         "name": "mit_news_tech",
@@ -368,6 +482,51 @@ DEFAULT_FEEDS = [
         "trusted_hosts": ["github.com"],
         "category_hint": "news",
         "domain_text": "software open source developer programming",
+    },
+    # Official publisher feeds, checked live on 2026-12-22.
+    {
+        "name": "aws_whats_new",
+        "label": "AWS What's New",
+        "url": "https://aws.amazon.com/about-aws/whats-new/recent/feed/",
+        "category_hint": "news",
+        "domain_text": "cloud computing aws devops",
+    },
+    {
+        "name": "google_developers_blog",
+        "label": "Google Developers Blog",
+        "url": "https://developers.googleblog.com/feeds/posts/default",
+        "trusted_hosts": ["google.com"],
+        "category_hint": "news",
+        "domain_text": "software developer web mobile cloud ai",
+    },
+    {
+        "name": "android_developers_blog",
+        "label": "Android Developers Blog",
+        "url": "https://android-developers.googleblog.com/feeds/posts/default",
+        "trusted_hosts": ["android.com"],
+        "category_hint": "news",
+        "domain_text": "android mobile development kotlin",
+    },
+    {
+        "name": "nvidia_developer_blog",
+        "label": "NVIDIA Developer Blog",
+        "url": "https://developer.nvidia.com/blog/feed",
+        "category_hint": "news",
+        "domain_text": "gpu deep learning artificial intelligence robotics",
+    },
+    {
+        "name": "openai_news",
+        "label": "OpenAI News",
+        "url": "https://openai.com/news/rss.xml",
+        "category_hint": "news",
+        "domain_text": "artificial intelligence generative ai machine learning",
+    },
+    {
+        "name": "microsoft_devblogs",
+        "label": "Microsoft Developer Blogs",
+        "url": "https://devblogs.microsoft.com/feed/",
+        "category_hint": "news",
+        "domain_text": "software developer cloud dotnet ai",
     },
 ]
 

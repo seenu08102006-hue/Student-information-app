@@ -953,7 +953,13 @@ def test_registry_is_synced_from_the_coded_collectors(conn):
     assert rows["codeforces"][0] == ["contest"]
     assert rows["arxiv_cs_ai"][0] == ["research"]
     assert rows["github_blog"][0] == ["news"] and rows["github_blog"][1] == "rss"
-    assert all(r[2] and r[3] == "permitted" for r in rows.values())
+    assert rows["greenhouse_stripe"][0] == ["internship"]
+    coded = {k: v for k, v in rows.items() if v[3] == "permitted"}
+    assert all(v[2] for v in coded.values())  # coded collectors start enabled
+    # Candidates are recorded with their reason, disabled, never fetched.
+    assert rows["national_scholarship_portal"][2] is False
+    assert rows["national_scholarship_portal"][3] == "awaiting_permission"
+    assert rows["kaggle"][3] == "awaiting_credentials"
     assert all(r[4] == "" or r[4].startswith("https://") for r in rows.values())
 
 
@@ -994,7 +1000,9 @@ def test_category_status_is_backend_truth_and_signed_in_only(conn):
                        "workshop", "conference", "scholarship"}
     assert by["contest"]["sources"] >= 1 and by["contest"]["healthy"] == 1
     assert by["contest"]["items"] == 1 and by["contest"]["last_success_at"]
-    assert by["internship"]["sources"] == 0 and by["internship"]["items"] == 0
+    assert by["internship"]["sources"] >= 1  # employer job boards
+    assert by["scholarship"]["sources"] == 0 and by["scholarship"]["pending"] >= 1
+    assert by["scholarship"]["items"] == 0
     # An administrator switching a source off removes it from coverage at once.
     conn.execute("update public.sp_sources set enabled = false where id = 'codeforces'")
     by = {row["category"]: row for row in _as(conn, user, "select public.sp_category_status()")}

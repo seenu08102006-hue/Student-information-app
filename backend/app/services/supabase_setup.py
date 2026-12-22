@@ -68,6 +68,7 @@ def apply_schema() -> None:
             [{"kind": k, "key": key, "label": label, "position": pos} for k, key, label, pos in labels],
         )
         _sync_registry(conn)
+        _sync_candidates(conn)
         conn.execute(
             text(
                 "insert into public.sp_settings (key, value) values "
@@ -104,6 +105,37 @@ def _sync_registry(conn) -> None:
                 collection_tier = excluded.collection_tier,
                 min_interval_seconds = excluded.min_interval_seconds,
                 attribution = excluded.attribution, updated_at = now()
+            """
+        ),
+        rows,
+    )
+
+
+def _sync_candidates(conn) -> None:
+    """Record not-yet-connected sources (catalog.py) once, disabled.
+
+    "do nothing" on conflict: after the first write, an administrator's
+    changes to a candidate are never undone by a schema re-apply.
+    """
+    from ..collectors.catalog import CANDIDATES
+
+    coded = {c.name for c in REGISTRY}
+    rows = [
+        {**row, "enabled": False}
+        for row in CANDIDATES
+        if row["id"] not in coded
+    ]
+    if not rows:
+        return
+    conn.execute(
+        text(
+            """
+            insert into public.sp_sources
+                (id, name, website_url, source_type, categories, permission_status,
+                 permission_note, enabled)
+            values (:id, :name, :website_url, :source_type, :categories, :permission_status,
+                    :permission_note, :enabled)
+            on conflict (id) do nothing
             """
         ),
         rows,
