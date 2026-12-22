@@ -448,6 +448,51 @@ void main() {
       );
     });
 
+    test('a failed email send is explained, not shown raw', () async {
+      final (api, fake, _) = _client();
+      fake.on('/auth/v1/signup', 500, {
+        'code': 500,
+        'error_code': 'unexpected_failure',
+        'msg': 'Error sending confirmation email',
+      });
+      fake.on('/auth/v1/recover', 500, {
+        'code': 500,
+        'error_code': 'unexpected_failure',
+        'msg': 'Error sending recovery email',
+      });
+      for (final call in [
+        () => api.register(
+          email: 'a@example.com',
+          password: 'longenough1',
+          name: 'Asha',
+          institution: '',
+          domains: const [],
+          categories: const [],
+        ),
+        () => api.forgotPassword('a@example.com'),
+      ]) {
+        await expectLater(
+          call(),
+          throwsA(
+            isA<ApiException>()
+                .having((e) => e.message, 'msg', contains('could not send'))
+                .having((e) => e.message, 'no raw text', isNot(contains('Error sending'))),
+          ),
+        );
+      }
+    });
+
+    test('other server faults keep their own message', () async {
+      final (api, fake, _) = _client();
+      fake.on('/auth/v1/recover', 500, {'msg': 'database is down'});
+      await expectLater(
+        api.forgotPassword('a@example.com'),
+        throwsA(
+          isA<ApiException>().having((e) => e.message, 'msg', 'database is down'),
+        ),
+      );
+    });
+
     test('rate limits are explained', () async {
       final (api, fake, _) = _client();
       fake.on('/auth/v1/recover', 429, {'code': 429, 'msg': 'slow down'});

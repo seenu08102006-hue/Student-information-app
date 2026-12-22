@@ -16,6 +16,10 @@ Do not turn off email verification or bypass OTP.
    key is missing, disabled or incorrect. Supabase's SMTP password is the
    **SMTP key**, not a Brevo API key, Gmail password, or database password.
    Copy Brevo's exact SMTP login (which may differ from your sender email).
+   **Test the pair first, on your own PC** (nothing goes through chat):
+   `python supabase/check_smtp.py` asks for the host, port, SMTP login and the
+   key (hidden), says whether Brevo accepts them, and can send one test email.
+   Only paste into Supabase a pair that prints `OK`.
 2. Open [staging SMTP settings](https://supabase.com/dashboard/project/kgnbwbhbzekguccyerdl/auth/smtp).
    Use host `smtp-relay.brevo.com`, port `587`, the exact SMTP login as
    username, the active SMTP key as password, and the verified sender email

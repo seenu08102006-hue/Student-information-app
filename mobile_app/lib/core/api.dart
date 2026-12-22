@@ -294,6 +294,16 @@ class ApiClient {
     if (status == 429 && friendly == null) {
       message = 'Too many attempts. Wait a minute and try again.';
     }
+    // Supabase answers 500 "Error sending confirmation email" when its mail
+    // provider rejects the message. Nothing the student typed is wrong.
+    if (status >= 500 &&
+        friendly == null &&
+        message != null &&
+        RegExp(r'email|smtp|mail', caseSensitive: false).hasMatch(message)) {
+      message =
+          'We could not send the email right now. Wait a few minutes and '
+          'tap Resend code, or try again later.';
+    }
     if (message == null || message.isEmpty) {
       message = 'Request failed ($status).';
     }
