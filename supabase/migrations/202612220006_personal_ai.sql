@@ -213,6 +213,10 @@ begin
   if p_action='save' then update sp_assistant_messages set saved=coalesce((p_data->>'saved')::boolean,false) where id=mid and thread_id=t.id and role='assistant';
   else update sp_assistant_messages set feedback=(p_data->>'feedback')::integer where id=mid and thread_id=t.id and role='assistant'; end if;
   return '{"ok":true}';
+ elsif p_action='quiz_result' then
+  select * into q from sp_assistant_quizzes where id=(p_data->>'quiz_id')::uuid and thread_id=t.id;
+  if not found then raise exception 'Unknown quiz' using errcode='42501'; end if;
+  return jsonb_build_object('result',q.result);
  elsif p_action='grade' then
   select * into q from sp_assistant_quizzes where id=(p_data->>'quiz_id')::uuid and thread_id=t.id for update;
   if not found then raise exception 'Unknown quiz' using errcode='42501'; end if;
@@ -254,6 +258,7 @@ begin
   end if;
   return jsonb_build_object('status',r.status);
  end if;
+ if not s.personalization and exists(select 1 from sp_assistant_threads where id=p_thread and (goal_id is not null or event_id is not null)) then return '{"status":"consent_required"}'; end if;
  if not sp_can_access(p_user,p_feature) then return '{"status":"disabled"}'; end if;
  if p_feature in ('ai_quiz_generation','ai_goal_generation') and not s.history then return '{"status":"history_required"}'; end if;
  if p_feature='ai_goal_generation' and not exists(select 1 from sp_assistant_threads t join sp_goals g on g.id=t.goal_id where t.id=p_thread and g.user_id=p_user and g.status='draft') then return '{"status":"draft_required"}'; end if;
@@ -341,7 +346,7 @@ begin
     (r.feature='ai_news_summary' and e.category='news') or
     (r.feature='ai_opportunity_matching' and e.category in ('hackathon','internship','contest','quiz')
      and (cardinality(domain_keys)=0 or sp_event_domains(e.id)&&domain_keys)))
-    order by (e.id=t.event_id) desc nulls last,e.deadline asc nulls last,e.id desc limit 5) x;
+    order by (e.id=t.event_id) desc nulls last,(to_tsvector('simple',e.title||' '||coalesce(e.summary,'')) @@ plainto_tsquery('simple',left(p_query,500))) desc,e.deadline asc nulls last,e.id desc limit 5) x;
  end if;
  return jsonb_build_object('context',context,'history',history,'memories',memories,'resources',resources,'opportunities',opportunities);
 end $$;

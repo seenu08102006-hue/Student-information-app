@@ -160,6 +160,7 @@ class ApiClient {
         queryParameters: params.isEmpty ? null : params,
         options: Options(
           method: method,
+          receiveTimeout: path == '/functions/v1/ai-assistant-v2' ? const Duration(seconds: 45) : null,
           headers: {
             'apikey': anonKey,
             // A student's login when signed in. Signed out, only the old JWT
@@ -384,6 +385,12 @@ class ApiClient {
   Future<Map<String, dynamic>> goalAiHistory(String id,String action,{String? itemId,List<int>? answers}) =>
       _rpc('sp_goal_ai_history',{'p_goal':id,'p_action':action,'p_id':itemId,'p_answers':answers});
   Future<Map<String, dynamic>> goalReminder(String date, String time) => _rpc('sp_goal_reminder', {'p_date':date, 'p_time':time});
+  Future<Map<String, dynamic>> assistantManage(String action, [Map<String, dynamic> data = const {}]) =>
+      _rpc('sp_assistant_manage', {'p_action': action, 'p_data': data});
+  Future<Map<String, dynamic>> assistantAsk(Map<String, dynamic> data) async =>
+      Map<String, dynamic>.from(await _asUser('POST', '/functions/v1/ai-assistant-v2', body: data) as Map);
+  Future<Map<String, dynamic>> assistantRoadmap(String id, {bool apply = false, int offset = 0}) =>
+      _rpc('sp_assistant_roadmap', {'p_id': id, 'p_apply': apply, 'p_offset': offset});
   Future<Map<String, dynamic>> aiPrivacy() => _rpc('sp_ai_privacy_get');
   AuthSession _sessionFrom(dynamic data) {
     if (data is! Map || data['access_token'] == null) {

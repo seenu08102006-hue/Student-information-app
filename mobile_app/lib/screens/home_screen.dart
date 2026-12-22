@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../features/ai_assistant/assistant_entry.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -235,6 +236,7 @@ class HomeTab extends ConsumerWidget {
                   ),
                 ),
               ),
+              const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: AssistantEntry())),
               if (user != null && user.profileIncomplete)
                 SliverToBoxAdapter(
                   child: Padding(

@@ -815,3 +815,40 @@ def test_personal_ai_budget_and_account_deletion(conn,ai_students):
     conn.execute("delete from auth.users where id=%s",(a,))
     for table in ("sp_assistant_threads","sp_assistant_requests","sp_assistant_privacy","sp_assistant_memory"):
         assert conn.execute(f"select count(*) from {table} where user_id=%s",(a,)).fetchone()[0]==0
+
+def test_personal_ai_day365_expired_and_roadmap_preview(conn,ai_students):
+    a,b,manage,_=ai_students
+    g=_create_goal(conn,a,365);gid=g["id"]
+    thread=manage(a,"create",{"goal_id":gid,"day":365,"task":0})["id"]
+    key=str(uuid.uuid4())
+    assert _ai_reserve(conn,a,thread,key,"ai_goal_generation")["status"]=="reserved"
+    ctx=conn.execute("select sp_assistant_context(%s,%s,'Python','English','beginner')",(a,key)).fetchone()[0]
+    assert ctx["context"]["goal"]["selected_day"]==365
+    plan=g["plan"];plan["planned_minutes"]=21900;plan["phases"]=[]
+    proposal={"etag":ctx["context"]["draft_etag"],"plan":plan}
+    assert _ai_finish(conn,a,key,response={"text":"Preview","roadmap_id":key},roadmap=proposal)["status"]=="success"
+    assert len(_as(conn,a,"select sp_assistant_roadmap(%s,false,350)",(key,))["days"])==14
+    with pytest.raises(errors.InsufficientPrivilege): _as(conn,b,"select sp_assistant_roadmap(%s)",(key,))
+    assert _as(conn,a,"select sp_assistant_roadmap(%s,true)",(key,))["ok"]
+    assert _as(conn,a,"select sp_goals_list()")["items"][0]["source"]=="ai"
+    _as(conn,a,"select sp_goal_status(%s,'active')",(gid,))
+    assert _ai_reserve(conn,a,thread,str(uuid.uuid4()),"ai_goal_generation")["status"]=="draft_required"
+    _event(conn,"Expired fixture","hackathon",["python"],deadline_in_days=-2)
+    active=_event(conn,"Active fixture","hackathon",["python"],deadline_in_days=2)
+    key=str(uuid.uuid4())
+    assert _ai_reserve(conn,a,thread,key,"ai_opportunity_matching")["status"]=="disabled" # Free not permitted.
+    conn.execute("update sp_profiles set premium_until=now()+interval '1 day' where user_id=%s",(a,))
+    assert _ai_reserve(conn,a,thread,key,"ai_opportunity_matching")["status"]=="reserved"
+    c=conn.execute("select sp_assistant_context(%s,%s,'fixture','English','beginner')",(a,key)).fetchone()[0]
+    assert [x["id"] for x in c["opportunities"]]==[f"event:{active}"]
+
+def test_personal_ai_concurrent_reservation(conn,db_url,ai_students):
+    from concurrent.futures import ThreadPoolExecutor
+    a,_,manage,_=ai_students
+    thread=manage(a,"create")["id"]
+    def reserve(k):
+        with psycopg.connect(db_url,autocommit=True) as c:
+            return _ai_reserve(c,a,thread,k)["status"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(reserve,[str(uuid.uuid4()),str(uuid.uuid4())]))
+    assert sorted(results)==["busy","reserved"]

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../features/ai_assistant/assistant_entry.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -530,6 +531,7 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
           ),
           const SizedBox(height: 26),
           const SectionLabel('Learning'),
+          const AssistantEntry(),
           _Tile(icon: Icons.flag_outlined, label: 'My Goals', onTap: () => context.push('/goals')),
           const SizedBox(height: 26),
           const SectionLabel('Account'),

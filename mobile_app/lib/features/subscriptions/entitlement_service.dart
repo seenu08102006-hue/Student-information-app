@@ -58,7 +58,7 @@ class FeatureEntitlementService extends ChangeNotifier {
   SubscriptionStatus? getSubscriptionStatus() => snapshot?.status;
   DateTime? getExpirationDate() => snapshot?.expires;
   bool? getRenewalStatus() => snapshot?.status.status == null ? null : !snapshot!.status.willCancel;
-  bool canAccess(String feature) => isPro() && (snapshot?.features.any((f)=>f.id==feature&&f.available)??false);
+  bool canAccess(String feature) => (feature.startsWith('ai_') ? (snapshot?.isFresh(DateTime.now()) ?? false) : isPro()) && (snapshot?.features.any((f)=>f.id==feature&&f.available)??false);
   int? getFeatureLimit(String feature) => _feature(feature)?.limit;
   int? getRemainingUsage(String feature) => _feature(feature)?.remaining;
   FeatureEntitlement? _feature(String key) {

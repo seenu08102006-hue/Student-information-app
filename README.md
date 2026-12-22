@@ -31,3 +31,7 @@ Do not publish an APK until the additive database RPCs have been deployed, all t
 Subscription development: see [SUBSCRIPTION_SETUP.md](SUBSCRIPTION_SETUP.md).
 Commercial checkout stays disabled until Play Console configuration, verified
 backend credentials, live lifecycle testing and owner approval.
+
+### Personal AI assistant (isolated development)
+See [AI_ASSISTANT_SETUP.md](AI_ASSISTANT_SETUP.md) for the versioned assistant,
+privacy controls, quotas, mock tests, staging-only setup, release gates and rollback.

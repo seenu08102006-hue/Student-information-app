@@ -11,6 +11,8 @@ import '../../core/models.dart';
 import '../../core/notifications.dart';
 import 'goal_wizard.dart';
 import '../subscriptions/pro_tools.dart';
+import '../ai_assistant/assistant_entry.dart';
+import '../ai_assistant/assistant_models.dart';
 
 typedef Json = Map<String,dynamic>;
 List<Json> rows(Object? value) => (value as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
@@ -186,6 +188,8 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
         for(final event in _matches)ListTile(contentPadding:EdgeInsets.zero,title:Text(event.title),subtitle:Text('Matches your ${label(g)} learning domain · ${event.categoryLabel}'),trailing:const Icon(Icons.chevron_right),onTap:()=>context.push('/event/${event.id}',extra:event))
       ])),
       _panel('Learning phases',Column(children:[for(final p in rows(plan['phases']))ListTile(contentPadding:EdgeInsets.zero,title:Text('${p['topic']}'),subtitle:Text('${p['objective']}'))])),
+      AssistantEntry(compact:true,title:'Ask AI about this goal',initial:AssistantContext(goalId:g['id'] as String,label:label(g),mode:'learn')),
+      if(status=='draft')AssistantEntry(compact:true,title:'AI-personalized roadmap',onReturn:()=>_load(),initial:AssistantContext(goalId:g['id'] as String,label:label(g),mode:'roadmap')),
       if(status=='draft')FilledButton(onPressed:_busy||_offline?null:()=>_status('active'),child:const Text('Approve and activate goal')),
       if(status=='active'||status=='paused')...[
         OutlinedButton(onPressed:_busy||_offline?null:()=>_adjustSchedule(g),child:const Text('Adjust study schedule')),
@@ -279,6 +283,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
       Row(children:[IconButton(onPressed:_day>1?()=>setState(()=>_day--):null,icon:const Icon(Icons.chevron_left)),Expanded(child:DropdownButton<int>(isExpanded:true,value:number,items:_days.map((d)=>DropdownMenuItem<int>(value:d['day_number'] as int,child:Text('Day ${d['day_number']} · ${d['date']}'))).toList(),onChanged:(v)=>setState(()=>_day=v??1))),IconButton(onPressed:_day<_days.length?()=>setState(()=>_day++):null,icon:const Icon(Icons.chevron_right))]),
       Text('${selected['topic']}',style:Theme.of(context).textTheme.headlineSmall),
       Text('${selected['learning_objective']} · ${selected['total_minutes']} minutes'),
+      AssistantEntry(compact:true,title:'Explain this topic',initial:AssistantContext(goalId:g['id'] as String,day:number,label:label(g),mode:'learn')),
       SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Pomodoro reminder (25 minutes)'),value:_pomodoro,onChanged:(v)=>setState(()=>_pomodoro=v)),
       if(running!=null)_panel('Current study timer',Column(children:[
         Text('Day ${running['day_number']} · Task ${(running['task_index'] as int)+1}'),
@@ -292,6 +297,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
         for(final r in rows(object(g['plan'])['resources']).where((r)=>(tasks[i]['resource_ids'] as List? ?? []).contains(r['id'])))
           TextButton(onPressed:()=>_open('${r['url']}'),child:Text('${r['title']}')),
         Wrap(spacing:8,children:[
+          AssistantEntry(compact:true,title:'Ask AI',initial:AssistantContext(goalId:g['id'] as String,day:number,task:i,label:label(g),mode:'learn')),
           OutlinedButton(onPressed:canEdit?()=>_editTask(number,i,_taskProgress(number,i),isProject:tasks[i]['type']=='project'):null,child:const Text('Task status')),
           if(canTime&&running==null)TextButton(onPressed:()=>_timer(number,i,'start'),child:const Text('Start timer')),
           if(canTime)TextButton(onPressed:()=>_manual(number,i),child:const Text('Log time')),
@@ -376,9 +382,13 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
         const SizedBox(height:12),
         if(_tab==0)_overview(g),
         if(_tab==1)_daily(g),
+        if(_tab==2)AssistantEntry(compact:true,title:'Ask about roadmap',initial:AssistantContext(goalId:g['id'] as String,label:label(g),mode:'learn')),
         if(_tab==2)_roadmap(),
+        if(_tab==3)AssistantEntry(compact:true,title:'Recommend resources',initial:AssistantContext(goalId:g['id'] as String,label:label(g),mode:'learn')),
+        if(_tab==3)AssistantEntry(compact:true,title:'Analyze course curriculum',initial:AssistantContext(goalId:g['id'] as String,label:label(g),mode:'course')),
         if(_tab==3)_resources(g),
         if(_tab==4)Wrap(spacing:6,runSpacing:6,children:_days.map((d)=>ActionChip(label:Text('${d['date']} · D${d['day_number']}'),onPressed:()=>setState((){_day=d['day_number'] as int;_tab=1;}))).toList()),
+        if(_tab==5)AssistantEntry(compact:true,title:'Analyze progress',initial:AssistantContext(goalId:g['id'] as String,label:label(g),mode:'progress')),
         if(_tab==5)_analytics(),
       ],
       if(_goals.any((x)=>x['status']=='completed'))const Padding(padding:EdgeInsets.only(top:16),child:Text('Completed goals are listed in your private history above.')),

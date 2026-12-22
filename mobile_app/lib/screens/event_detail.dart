@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../features/ai_assistant/assistant_entry.dart';
+import '../features/ai_assistant/assistant_models.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -335,6 +337,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
         ),
         const SizedBox(height: 20),
         _VerificationNotice(event: event),
+        if (event.verified) AssistantEntry(compact: true, title: 'Ask AI', initial: AssistantContext(eventId: event.id, label: event.title, mode: event.category == 'research' ? 'research' : event.category == 'news' ? 'news' : 'opportunity')),
+
         if (event.summary.isNotEmpty || event.shortSummary.isNotEmpty) ...[
           const SizedBox(height: 24),
           Semantics(
