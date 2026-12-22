@@ -194,6 +194,8 @@ returns jsonb language sql stable set search_path = public, pg_temp as $$
         'starts_at', public.sp_iso(e.starts_at),
         'published_at', public.sp_iso(e.published_at),
         'first_seen_at', coalesce(public.sp_iso(e.first_seen_at), ''),
+        'updated_at', public.sp_iso(e.updated_at),
+        'last_verified_at', public.sp_iso(e.last_verified_at),
         'bookmarked', coalesce(p_bookmarked, false),
         'score', p_score
     )

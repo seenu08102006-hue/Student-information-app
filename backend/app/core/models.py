@@ -136,6 +136,7 @@ class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
         Index("ix_events_category_seen", "category", "first_seen_at"),
+        Index("ix_events_source_external", "source", "external_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -165,6 +166,11 @@ class Event(Base):
     verification_note: Mapped[str] = mapped_column(String(200), default="")
     # The owner can hide an item (spam, wrong, expired) without deleting it.
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    # Update detection: a hash of the fields a source may change, when they
+    # last changed, and when a collection last confirmed the item still exists.
+    version_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    updated_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    last_verified_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     domain_links: Mapped[list[EventDomain]] = relationship(
         back_populates="event",

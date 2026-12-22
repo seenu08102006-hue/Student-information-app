@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app.collectors.base import RawItem
+from app.core.db import session_scope
 from app.core.models import CollectorRun, Event
 from app.processing.classifier import classify_category, classify_domains, content_hash, normalise_text
 from app.processing.extract import (
@@ -202,3 +203,44 @@ def test_eligibility_never_includes_the_title(db):
     ingest_items("devpost", [hack], ("devpost.com",))
     event = db.scalar(select(Event).where(Event.title.like("Undergraduate%")))
     assert event.eligibility == "Open to final year B.Tech students only."
+
+
+def test_a_changed_deadline_updates_the_same_row_not_a_new_one(db):
+    first = RawItem(title="Sample Build Week", url="https://devpost.com/sample-build",
+                    deadline="2027-01-10T00:00:00+00:00", prize="$1,000", external_id="dp-1")
+    _, ids = ingest_items("devpost", [first], ("devpost.com",))
+    later = RawItem(title="Sample Build Week (extended)", url="https://devpost.com/sample-build",
+                    deadline="2027-01-20T00:00:00+00:00", prize="", external_id="dp-1")
+    stats: dict = {}
+    _, again = ingest_items("devpost", [later], ("devpost.com",), stats=stats)
+    assert again == [] and stats["updated"] == 1
+    with session_scope() as s:
+        rows = s.scalars(select(Event)).all()
+        assert len(rows) == 1 and rows[0].id == ids[0]
+        event = rows[0]
+        assert event.deadline.day == 20 and event.title.endswith("(extended)")
+        assert event.prize == "$1,000"  # an empty field never erases a known one
+        assert event.updated_at is not None and event.last_verified_at is not None
+
+
+def test_an_unchanged_item_is_only_marked_as_seen_again(db):
+    item = RawItem(title="Sample Weekly Round", url="https://codeforces.com/contest/1", external_id="cf-1")
+    ingest_items("codeforces", [item], ("codeforces.com",))
+    stats: dict = {}
+    ingest_items("codeforces", [item], ("codeforces.com",), stats=stats)
+    assert stats["updated"] == 0
+    with session_scope() as s:
+        event = s.scalars(select(Event)).one()
+        assert event.updated_at is None and event.last_verified_at is not None
+        assert event.version_hash
+
+
+def test_another_source_cannot_rewrite_an_item(db):
+    a = RawItem(title="Global Sample Jam", url="https://devpost.com/jam", prize="$500")
+    ingest_items("devpost", [a], ("devpost.com",))
+    b = RawItem(title="Global Sample Jam", url="https://devpost.com/jam", prize="$9,999")
+    stats: dict = {}
+    ingest_items("other_feed", [b], ("devpost.com",), stats=stats)
+    with session_scope() as s:
+        assert s.scalars(select(Event)).one().prize == "$500"
+    assert stats["updated"] == 0

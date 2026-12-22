@@ -6,8 +6,11 @@ fingerprint -> store if new. Runs inside the processing queue's worker
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
+from datetime import datetime
 
 from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
@@ -34,6 +37,45 @@ log = logging.getLogger("studentpulse.ingest")
 OPPORTUNITY_CATEGORIES = {
     "hackathon", "contest", "quiz", "internship", "scholarship", "workshop", "conference",
 }
+
+
+# Fields a source may legitimately change after first publishing: a deadline
+# extension, a prize update, a corrected title, a moved venue.
+MUTABLE_FIELDS = (
+    "title", "summary", "short_summary", "url", "organizer", "location", "mode",
+    "prize", "eligibility", "deadline", "starts_at",
+)
+
+
+def _plain(value):
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+def version_hash(event: Event) -> str:
+    facts = {name: _plain(getattr(event, name)) for name in MUTABLE_FIELDS}
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def refresh_existing(existing: Event, fresh: Event, now) -> bool:
+    """Apply a source's newer facts to a stored event. Returns True if changed.
+
+    A field the source now leaves empty never erases what was stored: one
+    incomplete response must not wipe a known deadline or prize. The stored
+    content hash and publication time stay, so bookmarks and links hold.
+    """
+    changed = False
+    for name in MUTABLE_FIELDS:
+        new = getattr(fresh, name)
+        if new in (None, ""):
+            continue
+        if _plain(new) != _plain(getattr(existing, name)):
+            setattr(existing, name, new)
+            changed = True
+    existing.last_verified_at = now
+    existing.version_hash = version_hash(existing)
+    if changed:
+        existing.updated_at = now
+    return changed
 
 
 def build_event(item: RawItem, source: str, trusted_hosts: tuple[str, ...]) -> Event:
@@ -78,6 +120,8 @@ def build_event(item: RawItem, source: str, trusted_hosts: tuple[str, ...]) -> E
     event.domain_links = [
         EventDomain(domain=domain, rank=rank) for rank, domain in enumerate(domains)
     ]
+    event.version_hash = version_hash(event)
+    event.last_verified_at = event.first_seen_at
     return event
 
 
@@ -86,17 +130,40 @@ def ingest_items(
     items: list[RawItem],
     trusted_hosts: tuple[str, ...] = (),
     session: Session | None = None,
+    stats: dict | None = None,
 ) -> tuple[int, list[int]]:
-    """Store the new items. Returns (seen, ids of rows actually inserted)."""
+    """Store new items and refresh known ones.
+
+    Returns (seen, ids of rows actually inserted). If [stats] is given, its
+    "updated" key counts stored items whose facts changed.
+    """
     new_ids: list[int] = []
+    updated = 0
 
     def _run(db: Session) -> None:
+        nonlocal updated
+        now = now_utc()
         for item in items:
             if not item.title.strip() or not item.url.strip():
                 continue
             event = build_event(item, source, trusted_hosts)
-            # Cheap check first: most items in a feed were seen last time.
-            if db.scalar(select(exists().where(Event.content_hash == event.content_hash))):
+            # The source's own id first: it survives a corrected title or a
+            # changed link. Then the content hash (same title and link).
+            existing = None
+            if event.external_id:
+                existing = db.scalar(
+                    select(Event)
+                    .where(Event.source == source, Event.external_id == event.external_id)
+                    .limit(1)
+                )
+            if existing is None:
+                existing = db.scalar(select(Event).where(Event.content_hash == event.content_hash))
+            if existing is not None:
+                if existing.source != source:
+                    # Another source reported the same item: it only confirms it.
+                    existing.last_verified_at = now
+                elif refresh_existing(existing, event, now):
+                    updated += 1
                 continue
             # Savepoint: if another worker inserted the same item a moment
             # ago, only this one row is rolled back, not the whole batch.
@@ -115,8 +182,10 @@ def ingest_items(
         with session_scope() as db:
             _run(db)
 
-    if new_ids:
-        log.info("%s: %d new of %d", source, len(new_ids), len(items))
+    if new_ids or updated:
+        log.info("%s: %d new, %d updated, of %d", source, len(new_ids), updated, len(items))
+    if stats is not None:
+        stats["updated"] = updated
     return len(items), new_ids
 
 
