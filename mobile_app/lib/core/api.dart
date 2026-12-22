@@ -331,8 +331,8 @@ class ApiClient {
     'over_request_rate_limit':
         'Too many attempts. Wait a minute and try again.',
     'weak_password':
-        'Choose a stronger password: at least 8 characters, with upper and '
-        'lower case letters, a number and a symbol.',
+        'Choose a stronger password: at least 8 characters, with letters and '
+        'numbers.',
     'same_password': 'The new password must be different from the old one.',
     'signup_disabled': 'New sign-ups are closed right now.',
     'user_banned': 'This account has been disabled.',

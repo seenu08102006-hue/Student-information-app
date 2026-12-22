@@ -502,7 +502,7 @@ void main() {
           isA<ApiException>().having(
             (e) => e.message,
             'msg',
-            allOf(contains('upper and lower case'), contains('symbol')),
+            allOf(contains('8 characters'), contains('letters and numbers')),
           ),
         ),
       );
