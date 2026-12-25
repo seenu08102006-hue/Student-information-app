@@ -1616,6 +1616,29 @@ def test_students_can_follow_an_empty_category_once(conn):
     assert pulled[0]["kind"] == "category_available" and pulled[0]["category_label"] == "Scholarships"
 
 
+def test_what_a_student_asked_for_is_delivered_before_a_backlog(conn):
+    _reset_notify(conn)
+    puller = _signup(conn, "backlog-pull@example.com", domains=["ai"])
+    pushed = _signup(conn, "backlog-push@example.com", domains=["ai"])
+    _as(conn, pushed, "select public.sp_register_device(%s, 'android')", ("fcm-token-" + "z" * 30,))
+    papers = [_event(conn, f"Sample backlog paper {n}", "research", ["ai"], deadline_in_days=20) for n in range(3)]
+    quiz = _event(conn, "Sample followed quiz", "quiz", ["law"], deadline_in_days=20)
+    for user in (puller, pushed):
+        for event_id in papers:  # waiting longer than the quiz
+            conn.execute(
+                "insert into public.sp_notification_outbox (user_id, event_id, kind, due_at) "
+                "values (%s, %s, 'new', now() - interval '1 hour')", (user, event_id))
+        conn.execute(
+            "insert into public.sp_notification_outbox (user_id, event_id, kind, due_at) "
+            "values (%s, %s, 'category_available', now() - interval '1 minute')", (user, quiz))
+    first = _as(conn, puller, "select public.sp_my_notifications(2)")["items"]
+    assert [i["event_id"] for i in first][0] == quiz and len(first) == 2
+    rest = _as(conn, puller, "select public.sp_my_notifications(20)")["items"]
+    assert len(rest) == 2 and {i["kind"] for i in rest} == {"new"}  # nothing lost
+    claimed = conn.execute("select event_id from public.sp_outbox_claim(1)").fetchall()
+    assert claimed == [(quiz,)]
+
+
 def test_other_sources_links_are_offered_as_alternatives(conn):
     from psycopg.types.json import Jsonb
     student = _signup(conn, "alternates@example.com", domains=["ai"])

@@ -54,6 +54,13 @@ void main() {
     ]);
     expect(followed.title, 'Now available: Scholarships');
     expect(followed.payload, 'event:12');
+    final mixed = buildPlannedMessage([
+      for (var i = 0; i < 3; i++) {'event_id': i, 'kind': 'new', 'title': 'Paper $i', 'category_label': 'Research papers'},
+      {'event_id': 30, 'kind': 'category_available', 'title': 'Sample quiz', 'category_label': 'Quizzes'},
+    ]);
+    expect(mixed.title, 'Now available: Quizzes');
+    expect(mixed.body, 'Sample quiz and 3 more updates');
+    expect(mixed.payload, 'event:30');
   });
 
   testWidgets('choosing a daily digest with quiet hours saves both', (tester) async {

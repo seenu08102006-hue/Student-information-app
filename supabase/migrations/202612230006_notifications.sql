@@ -378,14 +378,16 @@ begin
         where o.id in (
             select id from public.sp_notification_outbox
             where user_id = v_me and sent_at is null and due_at <= now()
-            order by due_at, id limit least(greatest(p_limit, 1), 50)
+            -- What the student asked for (a followed category, a change to a
+            -- saved item) never waits behind a backlog of general matches.
+            order by (kind = 'new'), due_at, id limit least(greatest(p_limit, 1), 50)
             for update skip locked)
         returning o.event_id, o.kind
     )
     select coalesce(jsonb_agg(jsonb_build_object(
                'event_id', d.event_id, 'kind', d.kind, 'title', e.title,
                'category', e.category, 'category_label', coalesce(l.label, e.category))
-           order by d.event_id desc), '[]'::jsonb)
+           order by (d.kind = 'new'), d.event_id desc), '[]'::jsonb)
       into result
       from due d join public.events e on e.id = d.event_id
       left join public.sp_labels l on l.kind = 'category' and l.key = e.category;
@@ -410,7 +412,7 @@ begin
             where x.sent_at is null and x.due_at <= now()
               and (x.claimed_at is null or x.claimed_at < now() - interval '10 minutes')
               and exists (select 1 from public.sp_devices d where d.user_id = x.user_id)
-            order by x.due_at, x.id limit least(greatest(p_limit, 1), 500)
+            order by (x.kind = 'new'), x.due_at, x.id limit least(greatest(p_limit, 1), 500)
             for update skip locked)
         returning o.id, o.user_id, o.event_id, o.kind
     )

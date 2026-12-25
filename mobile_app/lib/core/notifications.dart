@@ -64,6 +64,17 @@ bool get firebaseConfigured =>
     final row = rows.single;
     return (title: headline(row), body: '${row['title'] ?? ''}', payload: 'event:${row['event_id']}');
   }
+  // Something the student asked about (a followed category, a change to a
+  // saved item) is the headline, not one of "20 updates".
+  final asked = rows.where((r) => '${r['kind']}' != 'new').firstOrNull;
+  if (asked != null) {
+    final others = rows.length - 1;
+    return (
+      title: headline(asked),
+      body: '${asked['title'] ?? ''} and $others more ${others == 1 ? 'update' : 'updates'}',
+      payload: 'event:${asked['event_id']}',
+    );
+  }
   final names = rows.take(2).map((r) => '${r['title'] ?? ''}').join('; ');
   final more = rows.length - 2;
   return (
