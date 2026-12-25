@@ -30,12 +30,30 @@ $secure = Read-Host -AsSecureString "Database address"
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 try { $url = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
 finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-$url = $url.Trim()
+$url = $url.Trim().Trim('"', "'").Trim()
 
-# Refuse any database but the one asked for (checked on the user name, the
-# same rule as the GitHub staging job).
-if ($url -notmatch "^postgres(ql)?://postgres\.${want}[:@]") {
-    throw "That is not the $name database (expected user postgres.${want}). Nothing was started."
+# Refuse any database but the one asked for: the Session pooler user
+# (postgres.<ref>) or the direct host (db.<ref>.supabase.co). On a mismatch,
+# say what kind of address it was without ever printing the password.
+if ($url -match "\[YOUR-PASSWORD\]|YOUR-PASSWORD") {
+    throw "The address still contains [YOUR-PASSWORD]: replace that with the database password (an @ in the password becomes %40). Nothing was started."
+}
+$pooler = $url -match "^postgres(ql)?://postgres\.${want}:[^@]+@[^/]+"
+$direct = $url -match "^postgres(ql)?://postgres:[^@]+@db\.${want}\.supabase\.co(:\d+)?/"
+if (-not ($pooler -or $direct)) {
+    if ($url -eq "") { $why = "Nothing was pasted. In this window, paste with a right-click (or Ctrl+V), then press Enter." }
+    elseif ($url -notmatch "^postgres(ql)?://") { $why = "It does not start with postgresql:// - copy the whole address from Supabase > Connect." }
+    elseif ($url -match "\[YOUR-PASSWORD\]") { $why = "It still contains [YOUR-PASSWORD]: replace that with the database password." }
+    elseif ($url -match "postgres\.([a-z0-9]{20})[:@]" -or $url -match "@db\.([a-z0-9]{20})\.supabase") {
+        $ref = $Matches[1]
+        $which = if ($ref -eq $productionRef) { "the PRODUCTION project" } elseif ($ref -eq $stagingRef) { "the $name project, but its shape is unusual" } else { "another project ($ref)" }
+        $why = "It is the address of $which."
+    }
+    else { $why = "Its user name is not postgres.${want}." }
+    throw "Not the $name database. $why Nothing was started."
+}
+if ($direct) {
+    Write-Host "Direct connection address accepted. If it cannot connect, use the Session pooler address instead." -ForegroundColor Yellow
 }
 
 $env:DATABASE_URL = $url
