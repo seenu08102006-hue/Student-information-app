@@ -863,7 +863,11 @@ _AICTE_KINDS = [
     ("contest", re.compile(r"\bcompetition|\bcontest", re.I)),
     ("workshop", re.compile(r"\bworkshop|bootcamp|webinar", re.I)),
 ]
-_AICTE_SKIP = re.compile(r"faculty development|\bFDP\b|approval|norms|compliance|proposals under|institutions? running", re.I)
+_AICTE_SKIP = re.compile(
+    r"faculty development|\bFDP\b|approval|norms|compliance|proposals under|institutions? running"
+    r"|magazine|newsletter|bulletin",
+    re.I,
+)
 
 
 class AicteNoticesCollector(RssCollector):
@@ -879,13 +883,26 @@ class AicteNoticesCollector(RssCollector):
         self.categories = tuple(kind for kind, _ in _AICTE_KINDS)
 
     def parse(self, text: str) -> list[RawItem]:
+        from datetime import datetime
+
         kept: list[RawItem] = []
         for item in super().parse(text):
-            words = f"{item.title} {item.summary}"
             if _AICTE_SKIP.search(item.title):
                 continue
-            kinds = [k for k, rule in _AICTE_KINDS if rule.search(words)]
+            # The feed's description is the site's page furniture (author,
+            # "Select Bulletin Category ...", "Show on Home Page No"): its
+            # filing label is not reliable (the monthly magazine is filed as
+            # "competition"), so only the notice's own title decides the kind,
+            # and the summary states just what is certain.
+            kinds = [k for k, rule in _AICTE_KINDS if rule.search(item.title)]
             if kinds:
+                when = ""
+                if item.published_at:
+                    try:
+                        when = f", dated {datetime.fromisoformat(item.published_at):%d %b %Y}"
+                    except ValueError:
+                        when = ""
+                item.summary = f"AICTE notice for students{when}: {item.title.strip()}. Details are in the notice on aicte.gov.in."
                 item.category_hint = kinds[0]
                 if len(kinds) > 1:
                     item.category_doubt = f"Notice mentions {' and '.join(kinds)}; filed as {kinds[0]}"

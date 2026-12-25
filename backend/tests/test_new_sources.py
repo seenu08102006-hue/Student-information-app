@@ -231,6 +231,26 @@ def test_uncertain_categories_are_flagged_for_review():
     assert plain_news.review_reason == ""  # one sign is not enough
 
 
+def test_aicte_ignores_the_site_filing_label_and_page_furniture():
+    rss = """<?xml version="1.0"?><rss version="2.0"><channel><title>AICTE</title>
+<item><title>AICTE Connect Magazine November 2026</title><link>https://aicte.gov.in/node/8</link>
+<description>AICTE Connect Magazine November 2026 aicteadmin Select Bulletin Category competition Show on Home Page No</description></item>
+<item><title>Sample Annual Report 2026</title><link>https://aicte.gov.in/node/10</link>
+<description>Sample Annual Report aicteadmin Select Bulletin Category competition Show on Home Page No</description></item>
+<item><title>Participation of students in the Online Quiz on Sample Topic - reg</title><link>https://aicte.gov.in/node/11</link>
+<pubDate>Wed, 09 Dec 2026 12:00:00 +0000</pubDate>
+<description>Participation aicteadmin Select Bulletin Category Circulars Show on Home Page No Document Circular_Sample.pdf</description></item>
+</channel></rss>"""
+    items = AicteNoticesCollector().parse(rss)
+    assert [i.category_hint for i in items] == ["quiz"]
+    assert items[0].summary == (
+        "AICTE notice for students, dated 09 Dec 2026: "
+        "Participation of students in the Online Quiz on Sample Topic - reg. "
+        "Details are in the notice on aicte.gov.in."
+    )
+    assert "aicteadmin" not in items[0].summary
+
+
 def test_aicte_notice_matching_several_kinds_is_flagged():
     rss = """<?xml version="1.0"?><rss version="2.0"><channel><title>AICTE</title>
 <item><title>Sample Quiz and Scholarship for students</title><link>https://aicte.gov.in/node/9</link></item>
