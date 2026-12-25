@@ -601,6 +601,40 @@ void main() {
     });
   }
 
+  testWidgets('a paper lists its authors once, not again as organiser', (tester) async {
+    final paper = Event.fromJson({
+      'id': 7,
+      'title': 'Sample paper',
+      'summary': 'Abstract.',
+      'url': 'https://arxiv.org/abs/2501.00001',
+      'source': 'arxiv_cs_ai',
+      'source_label': 'arXiv cs.AI',
+      'category': 'research',
+      'category_label': 'Research papers',
+      'domains': const ['ai'],
+      'domain_labels': const ['Artificial Intelligence'],
+      'organizer': 'Ada Lovelace, Alan Turing',
+      'verified': true,
+      'first_seen_at': DateTime.now().toUtc().toIso8601String(),
+      'details': {
+        'authors': ['Ada Lovelace', 'Alan Turing'],
+      },
+    });
+    await _show(
+      tester,
+      EventDetailScreen(eventId: 7, initial: paper),
+      size: const Size(411, 891),
+      overrides: [
+        sessionProvider.overrideWith(_SignedIn.new),
+        apiProvider.overrideWithValue(_DiscoveryApi()),
+      ],
+    );
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -600));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Authors'), findsOneWidget);
+    expect(find.text('Organiser'), findsNothing);
+  });
+
   testWidgets('home survives large accessibility text', (tester) async {
     await _show(
       tester,

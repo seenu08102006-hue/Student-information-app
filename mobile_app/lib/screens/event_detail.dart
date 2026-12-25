@@ -328,8 +328,11 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     final freshness = freshnessLine(event);
     final lifecycle = statusLabel(event);
     final links = extraLinks(event);
+    final categoryRows = categoryFacts(event);
+    // For papers the "organiser" is the author list again: show it once.
+    final hasAuthors = categoryRows.any((f) => f.label == 'Authors');
     final facts = <({IconData icon, String label, String value, Color? color})>[
-      for (final f in categoryFacts(event)) (icon: f.icon, label: f.label, value: f.value, color: null),
+      for (final f in categoryRows) (icon: f.icon, label: f.label, value: f.value, color: null),
       if (lifecycle.isNotEmpty)
         (
           icon: Icons.flag_outlined,
@@ -344,7 +347,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
           value: freshness,
           color: null,
         ),
-      if (event.organizer.isNotEmpty)
+      if (event.organizer.isNotEmpty && !hasAuthors)
         (
           icon: Icons.apartment_rounded,
           label: 'Organiser',
