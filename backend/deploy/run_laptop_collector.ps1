@@ -18,9 +18,9 @@ $backend = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $backend ".venv\Scripts\python.exe"
 if (-not (Test-Path $python)) { throw "Python environment not found at $python" }
 
-$staging = "kgnbwbhbzekguccyerdl"
-$production = "cdtcljyhnsgvjlzyjqce"
-$want = if ($Production) { $production } else { $staging }
+$stagingRef = "kgnbwbhbzekguccyerdl"
+$productionRef = "cdtcljyhnsgvjlzyjqce"
+$want = if ($Production) { $productionRef } else { $stagingRef }
 $name = if ($Production) { "PRODUCTION" } else { "staging" }
 
 Write-Host "StudentSphere laptop collector ($name database)" -ForegroundColor Cyan
